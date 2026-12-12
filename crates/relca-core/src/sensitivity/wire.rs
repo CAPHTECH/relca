@@ -311,8 +311,12 @@ impl SensitivityReport {
             .points
             .iter()
             .filter_map(|p| p.report.as_ref().map(AnalysisReport::verdict));
-        let incomplete =
-            (self.scope.all_points_evaluated != Some(true)).then_some(Verdict::Inconclusive);
+        let incomplete = (self.scope.all_points_evaluated != Some(true)
+            || self
+                .summaries
+                .iter()
+                .any(|s| s.kind == summary::SummaryKind::FiniteMeanExtrema && s.value.is_none()))
+        .then_some(Verdict::Inconclusive);
         children
             .chain(errors)
             .chain(incomplete)

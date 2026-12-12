@@ -576,6 +576,7 @@ verify は全域のままで、適用する要求が0件なら unsupported / exi
 | scenario の中の `contest_not_filed Vendor on end.returned reason "…"` | 発生率を入れていない異議を、この評価では起票しないと宣言する | 理由は必須。外した異議への応答の契約は `inconclusive` のままで、合格にならない |
 
 - 非決定の分岐があると、期待値は1つの値でなく区間 `[lower, upper]` で出る。区間が閾値をまたぐと `verify metric` は `inconclusive` になる。区間の両端を平均して1つの値にしない。
+- `compare` の目的として宣言した指標は、網羅モードで `--baseline` を指定すると基準案との差を読める。複数モデルで同じ平均指標を評価する場合は、`sensitivity` の manifest で `{"kind":"mean","id":"Cost"}` のように宣言名を指定する。[結果の読み方](results.md#基準案との差と優劣の逆転)
 - `simulate` の mean は標本の平均(点推定)で、打切りのある反復が1つでもあれば値を出さない。点推定だけでは合否を出さない(`unsupported`、`no_statistical_bound`)。
 - `simulate` は、同じ時刻に残った出来事の順序を全部試し、時刻を閉じた状態と観測が一致するときだけ進む。一致しなければ `unsupported` で止まる。順序を乱数や固定の順で選ぶことはしない。
 - 実行して確かめた例は `examples/invoice/busyday.relca`(方策の延長と `contest_not_filed`)と `fixtures/mean-*`(期待値)。

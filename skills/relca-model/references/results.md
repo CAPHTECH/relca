@@ -483,8 +483,22 @@ run/ledgerともnot_applicable/value:null/reason:no_analysisで、128とは記�
 外部バックエンドは未接続で、exit は 4。stdout の verdict は unsupported で、`ledger` と `uncertainty` も付く。
 stderr は通常 `relca verify: not implemented; outside Phase 1; external backend is not connected`。ただし **priority を使うモデルを渡すと** `U-SEM-0: priority_feature_combination: verify backend is not connected to priority disciplines` になる(`crates/relca-cli/src/main.rs` と `crates/relca-cli/tests/snapshots/inputs/q5-start.relca` を参照)。
 
-## sensitivity と conform
+## 基準案との差と優劣の逆転
 
-`crates/relca-cli/src/main.rs` には `sensitivity`(`relca sensitivity <manifest> --mode exhaustive|simulation`)と `conform`(`--log --scope [--configuration] [--scenario] [--approval-spec]`)もある。
-usage はこれらを含む9コマンドを列挙する。この補助資料の試行では回していない [U]。
-[利用ガイド](../../../docs/guide/results.md) と実装・試験の入力を確認してから使う。
+モデルに比較目的を宣言し、`relca compare <model> --plans Base,A,B --mode exhaustive --baseline Base` を実行する。基準案は `--plans` にある任意の案。残る案は変えたい条件の順に並べる。`compare [...]` の宣言があれば、`--plans` は宣言と同じ案・同じ並びでなければ `E-CONF-0` になる。並べ替えるときは宣言を書き換える。
+
+- `evaluation.series` は目的ごとに基準値と `--plans` 順の点を示す。`delta_from_baseline` と `delta_from_previous` は各点から基準値、直前の点の値をそれぞれ引いた分数。先頭点の前点との差は `null`。
+- `relation` は最小化・最大化を考慮した基準案との優劣。`better` と `worse` の切替点で `reversal: true` となる。`equal` を挟んでも比較を続け、`undetermined` で区切る。
+- 差を求める両案は採用候補で、一点に定まる目的値が必要。欠測や幅のある値、除外案では差が `null` となる。目的の差は各案の合否やパレート比較を変えない。逆転は指定した点での関係に限る。[費用と処理容量の実行例](../../../examples/compare-series.md)
+
+## 平均の感度分析
+
+`relca sensitivity <manifest> --mode exhaustive` は同じ問いに対し、独立した複数モデルを評価する。manifest は `relca-sensitivity/v1` の `enumerated_models` を使い、`points` にモデルと構成・シナリオを指定する。`metric mean.Cost` なら `targets` に `{"kind":"mean","id":"Cost"}` を置く。`probability_query` も同じ manifest に指定できる。測定量、対象の性質、`given reached` の有無を揃える。[manifest の実行例](../../../docs/guide/results.md#平均の感度分析)
+
+- `summaries` の `finite_mean_extrema` は、各点の下限の最小値と上限の最大値を `value.min`、`value.max` に示す。端点を与えた点は `min_point_ids` と `max_point_ids` で確認する。`per_case_relaxation` の端点は、単一の実行順で達成できるとは限らない。
+- どれかの点で指標値が欠けると、その指標の集計値は `null` になる。各点の `report.quality.means` や診断を確認する。集計の欠測は、ほかに強い判定がなければ全体を `inconclusive` にする。標本モードでの平均の集約は `unsupported`。
+- 範囲の対象は列挙した点に限る。各点のモデル照合にはその点の `source_sha256` と `report.model.sha256` を使う。
+
+## conform
+
+`conform` は `--log --scope [--configuration] [--scenario] [--approval-spec]` を受け取る。この補助資料の試行では回していない [U]。[利用ガイド](../../../docs/guide/results.md) と実装・試験の入力を確認してから使う。

@@ -45,6 +45,10 @@ impl Contract {
     /// duration, finite traffic/horizon, computational bounds) are not contracts.
     /// Positive-mass result support is not mistaken for a return-type change.
     pub fn from_model(m: &ir::Model) -> Result<Self> {
+        Self::for_targets(m, &[])
+    }
+
+    pub fn for_targets(m: &ir::Model, targets: &[Target]) -> Result<Self> {
         supported(m)?;
         let n = Names(m);
         let process = n.block(&m.process.body, 0)?;
@@ -187,7 +191,7 @@ impl Contract {
                  rows.sort_by_key(Value::to_string);
                  Ok((p.name.clone(),json!({"load":p.queued,"rows":rows})))
              }))?,
-              "quality":n.quality()?,"metrics":n.metrics()?,"comparison":n.comparison()?,"contracts":n.contracts()?,"authorities":n.authorities()?,"responsibility":n.responsibilities()?,
+              "quality":n.quality(targets)?,"metrics":n.metrics()?,"comparison":n.comparison()?,"contracts":n.contracts()?,"authorities":n.authorities()?,"responsibility":n.responsibilities()?,
             "people":named(m.people.iter().map(|p|Ok((p.name.clone(),Value::Null))))?});
         if let Some(ir::ScenarioRecord {
             name: _,
@@ -227,20 +231,30 @@ impl Contract {
         if targets.is_empty() {
             return Err(InputError::new(
                 FailureKind::TargetInvalid,
-                "no probability targets",
+                "no sensitivity targets",
             ));
         }
         for t in targets {
-            if t.kind != "probability_query"
-                || self.value["queries"].get(&t.id).is_none()
-                || !self.value["verify"]
-                    .as_array()
-                    .unwrap()
-                    .contains(&json!(t.id))
-            {
+            let resolved = match t.kind.as_str() {
+                "mean" => self.value["quality"]["means"].get(&t.id).is_some(),
+                "probability_query" => {
+                    self.value["queries"].get(&t.id).is_some()
+                        && self.value["verify"]
+                            .as_array()
+                            .unwrap()
+                            .contains(&json!(t.id))
+                }
+                _ => false,
+            };
+            if !resolved {
+                let kind = if t.kind == "mean" {
+                    "mean"
+                } else {
+                    "probability"
+                };
                 return Err(InputError::new(
                     FailureKind::TargetInvalid,
-                    format!("unresolved probability target {:?}", t.id),
+                    format!("unresolved {kind} target {:?}", t.id),
                 ));
             }
         }
@@ -495,6 +509,55 @@ mod tests {
         ] {
             assert!(a.differences(&contract(source)).is_empty());
         }
+    }
+    #[test]
+    fn selected_mean_is_normalized_by_measure_property_and_form() {
+        let source = include_str!("../../../../fixtures/mean-chance/model.relca");
+        let target = Target {
+            kind: "mean".into(),
+            id: "Lead".into(),
+        };
+        let project = |source: &str| {
+            let model = lower::lower(&syntax::parse(source).unwrap()).unwrap();
+            Contract::for_targets(&model, std::slice::from_ref(&target)).unwrap()
+        };
+        let base = project(source);
+        let reordered = source.replace(
+            "property case.Reworked = reached(end.reworked)\n  property case.Any = reached(end.done || end.reworked)",
+            "property case.Any = reached(end.done || end.reworked)\n  property case.Reworked = reached(end.reworked)",
+        );
+        assert_ne!(reordered, source);
+        assert_eq!(base, project(&reordered));
+        base.validate_targets(std::slice::from_ref(&target))
+            .unwrap();
+        for definition in [
+            "mean(work, case.Any)",
+            "mean(elapsed, case.Done)",
+            "mean(elapsed, case.Any given reached)",
+        ] {
+            let changed = source.replace("mean(elapsed, case.Any)", definition);
+            assert_eq!(base.differences(&project(&changed)), ["/quality"]);
+            assert_eq!(contract(source), contract(&changed));
+        }
+        let unselected = source.replace("mean(elapsed, case.Done given reached)", "mean(work)");
+        assert_eq!(base, project(&unselected));
+        let renamed = source.replace("mean.Lead", "mean.NewLead");
+        assert_eq!(
+            project(&renamed)
+                .validate_targets(std::slice::from_ref(&target))
+                .unwrap_err()
+                .kind,
+            FailureKind::TargetInvalid
+        );
+        assert_eq!(
+            base.validate_targets(&[Target {
+                id: "mean.Lead".into(),
+                ..target
+            }])
+            .unwrap_err()
+            .kind,
+            FailureKind::TargetInvalid
+        );
     }
     #[test]
     fn targets_must_be_requested_and_unprojected_features_are_unsupported() {

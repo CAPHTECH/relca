@@ -144,7 +144,12 @@ pub(super) fn validate(r: &SensitivityReport) -> Result<(), String> {
         .summaries
         .iter()
         .map(|s| Target {
-            kind: "probability_query".into(),
+            kind: if s.kind == summary::SummaryKind::FiniteMeanExtrema {
+                "mean"
+            } else {
+                "probability_query"
+            }
+            .into(),
             id: s.id.clone(),
         })
         .collect::<Vec<_>>();

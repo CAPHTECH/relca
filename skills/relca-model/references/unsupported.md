@@ -43,6 +43,8 @@ EC 試行は電子商取引の注文・決済を有限再送つきで記述し�
 | stochastic_arrivals_feature_combination | 残すべき機能を人に確かめ、同時に分析できなかった範囲を報告する。 |
 | sensitivity_schema_unsupported | 指定の形式や対象を直す。別の問いになるなら先に人に聞く。 |
 | sensitivity_feature_combination | cause を人に示す。全点で同じ問いを保てなければ推定しない。 |
+| sensitivity_simulation_mean | 平均の集約を求める場合は網羅モードを使う。点ごとの標本平均を使うなら、標本値として各実行の条件とともに報告する。 |
+| sensitivity_contract_mismatch | 点ごとに指標の定義や契約が変わっていないか確認する。単価や容量の違いを比較するなら、構成を用意して `compare` を使う。 |
 | condition_wait_diff_unsupported | 案を個別に検査できても差分検査の代わりとしない。 |
 | condition_wait_contest_unsupported、contest_rates_effect_target | 待ちや異議の業務要件を人に聞く。異議の対象を勝手に変えない。 |
 | priority_resolution_scope_unsupported | 実際の共有状態と所有者を確かめる。対象を変えるなら事実に合わせる。 |

@@ -211,6 +211,41 @@ mean には合否を決める信頼区間がないため、標本の判定は `u
 `compare` の hard でも同じ区間の規則で判定します。一方、目的の値に `lower_bound` は使いません。
 同じ性質を参照する mean と分位点、mean と同じ性質を分子または分母に使う cohort、`mean(cost)` と `metrics.overall.observed_cost_per_arrival` を一緒に指定すると、`compare.pareto` の仮定欄に共有する観測として表示されます。目的を合算する指定ではありません。
 
+### 基準案との差と優劣の逆転
+
+`compare` の目的をモデルに宣言し、`--mode exhaustive --baseline NAME` で `--plans` に含まれる案を一つ指定します。
+[費用と処理容量の実行例](../../examples/compare-series.md)では、同額を挟む逆転と増設効果の頭打ちを手計算で確かめられます。
+
+`evaluation.series` は目的ごとに基準案を除いた `--plans` 順で点を並べます。変えたい条件の順に案を用意してください。モデルに `compare [...]` の宣言があるときは、`--plans` を宣言と同じ案・同じ並びにします。違うと `E-CONF-0` で止まるので、並べ替えるときは宣言のほうを書き換えます。条件の値や単調性は推測しません。
+
+- `delta_from_baseline` と `delta_from_previous` は各点の値から基準値、直前の点の値をそれぞれ引いた分数です。先頭点に前点はありません。
+- `relation` は目的の最小化・最大化を考慮した基準案との比較です。`better` と `worse` が入れ替わった点で `reversal` が `true` になります。間に `equal` があっても比較を続けます。
+- 両案が採用候補で値が一つに確定した場合だけ差を出します。欠測・幅のある値・除外案を含む差は `null`、基準との比較ができなければ `undetermined` となり、そこで逆転の判定を区切ります。
+- 目的ごとの差は、必須条件やパレート比較、各案の合否を変えません。未評価の点の優劣や逆転の正確な位置は保証しません。
+
+### 平均の感度分析
+
+`sensitivity` の網羅モードでは `targets` に `mean` と `probability_query` を混在できます。`metric mean.Cost` の指定には宣言名 `Cost` を使います。各点で測定量、対象の性質、到達した案件に限るかどうかを揃えます。単価や容量を変える場合は別の構成を用意して `compare` で比較します。
+
+次の例では [mean-people](../../fixtures/mean-people/model.relca) を `short.relca` として保存し、`A.run` の `fixed 2min` だけを `fixed 4min` に変えたものを `long.relca` とします。同じディレクトリに次を `means.json` として保存し、`relca sensitivity means.json --mode exhaustive` を実行します。
+
+```json
+{
+  "schema": "relca-sensitivity/v1",
+  "scope": {"kind": "enumerated_models", "rationale": "担当者の作業時間を2分と4分で比較"},
+  "points": [
+    {"id": "short", "model": "short.relca", "configuration": null, "scenario": null},
+    {"id": "long", "model": "long.relca", "configuration": null, "scenario": null}
+  ],
+  "targets": [{"kind": "mean", "id": "People"}, {"kind": "mean", "id": "Cost"}],
+  "confidence": null
+}
+```
+
+`summaries` の `finite_mean_extrema` 行に、人の作業時間は2〜4人・分、費用は83〜103円と出ます。各点の下限の最小値と上限の最大値が `value.min`、`value.max` です。両端を与えた点は `min_point_ids`、`max_point_ids` からたどれます。各点の `quality.means` が `per_case_relaxation` の場合、端点を単一の実行順で達成できるとは限りません。
+
+一つでも値が欠ければ、その指標の集計値は `null` です。ほかに強い判定がなければ全体を `inconclusive` にします。標本モードでの平均の集約と `--baseline` は `unsupported` です。
+
 ## defer による指標の撤回
 
 Cut の `defer` は、手順を実行対象から消す指定ではありません。

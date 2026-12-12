@@ -1,8 +1,9 @@
 //! Quality definitions, denominator identity and prices are contracts, not
 //! sensitivity parameters. Source spans are not semantic operands.
 use super::{Result, canonical_names, named, names::Names, unsupported};
-use crate::ir;
+use crate::{ir, sensitivity::input::Target};
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
 
 impl Names<'_> {
     fn quality_property(&self, id: usize) -> Result<String> {
@@ -29,7 +30,7 @@ impl Names<'_> {
             .map(|m| m.name.as_str())
             .ok_or_else(|| unsupported("mean reference"))
     }
-    pub fn quality(&self) -> Result<Value> {
+    pub fn quality(&self, targets: &[Target]) -> Result<Value> {
         let Some(q) = &self.0.quality else {
             return Ok(Value::Null);
         };
@@ -55,7 +56,34 @@ impl Names<'_> {
         let quantiles = named(q.quantiles.iter().map(|q| Ok((q.name.clone(),json!({
             "p":q.p,"property":self.quality_property(q.property)?,"given_reached":q.given_reached
         })))))?;
-        Ok(json!({"properties":properties,"cohorts":metrics,"quantiles":quantiles}))
+        let mut value = json!({"properties":properties,"cohorts":metrics,"quantiles":quantiles});
+        let mean_targets: BTreeSet<_> = targets
+            .iter()
+            .filter(|target| target.kind == "mean")
+            .map(|target| target.id.as_str())
+            .collect();
+        if !mean_targets.is_empty() {
+            value["means"] = named(
+                q.means
+                    .iter()
+                    .filter(|mean| mean_targets.contains(mean.name.as_str()))
+                    .map(|mean| {
+                        let property = mean
+                            .property
+                            .map(|id| self.quality_property(id))
+                            .transpose()?;
+                        Ok((
+                            mean.name.clone(),
+                            json!({
+                                "measure": mean.measure.name(),
+                                "property": property,
+                                "given_reached": mean.given_reached,
+                            }),
+                        ))
+                    }),
+            )?;
+        }
+        Ok(value)
     }
     pub fn metrics(&self) -> Result<Value> {
         let Some(s) = &self.0.metrics else {

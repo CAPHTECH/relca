@@ -25,6 +25,8 @@ pub struct Evaluation {
     pub plans: Vec<PlanStatus>,
     pub objectives: Vec<ObjectiveRow>,
     pub pareto: Pareto,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub series: Option<Vec<crate::compare::series::Series>>,
 }
 #[derive(Debug, Clone, Serialize)]
 pub struct Declared {
@@ -1246,6 +1248,7 @@ pub(crate) fn evaluate(
         plans: statuses,
         objectives,
         pareto,
+        series: None,
     })
 }
 

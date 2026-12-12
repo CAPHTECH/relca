@@ -317,6 +317,7 @@ DIAGNOSTIC_CAUSES = {
     "fork_response_channel": "並行分岐の枝に応答喪失・再送を指定した形は扱えない。",
     "commit_target": "commit を対象とする異議の率は分析できない。",
     "sensitivity_exhaustive_stochastic_arrivals": "感度分析の網羅モードでは確率的な到着分布を扱えない。",
+    "sensitivity_simulation_mean": "感度分析で平均を集約するには網羅モードが必要。",
     "sensitivity_simulation_completion": "感度分析の標本モードでは構造的完了を判定できない。",
     "sensitivity_degradation_projection": "感度分析の契約投影が縮退に対応していない。",
     "sensitivity_calendar_projection": "感度分析の契約投影がカレンダーに対応していない。",
@@ -1179,7 +1180,7 @@ class Run:
 SCAN_KEYS = {"verdict", "cut", "bounds", "properties", "diagnostics", "unchecked", "agency", "repetition",
              "explanation", "mismatch", "model", "ledger", "mode", "contract_scope"}
 MODEL_REPORT_KINDS = {"main", "simulate", "plan", "diff_side", "mutate_original"}
-RUN_ROLES = ("check", "simulate", "compare", "diff", "mutate")
+RUN_ROLES = ("check", "simulate", "compare", "diff", "mutate", "sensitivity")
 SHOWN_KEYS = {
     "main": {"actors", "cut_context", "metrics", "responsibilities", "assumptions", "uncertainty", "terminals", "unit",
              "response_receipts", "response_analysis", "case_outcomes"},
@@ -1187,6 +1188,7 @@ SHOWN_KEYS = {
     "plan": {"actors", "terminals"},
     "diff_side": {"actors", "terminals"},
     "mutate_original": set(),
+    "sensitivity": {"schema", "scope", "points", "summaries"},
     "compare": {"analysis", "plans", "tables", "assumptions", "evaluation"},
     "diff": {"from", "to"},
     "mutate": {"set", "original", "original_verdict", "run", "mutations", "assumptions"},
@@ -1462,7 +1464,7 @@ class Page:
             if path:
                 self.runs.append(Run(role, path, getattr(args, role + "_exit"),
                                      getattr(args, role + "_stderr")))
-            elif role not in ("check", "diff"):  # diff は診断の追加入力。無くても既存の確認範囲を変えない。
+            elif role not in ("check", "diff", "sensitivity"):  # 追加入力は省略時に既存の確認範囲を変えない。
                 self.not_run.append("%s(入力に渡されていない)" % role)
         self.main = self.runs[0] if self.runs and self.runs[0].role in ("check", "explain") else None
         if self.main is not None and self.main.role == "check":
@@ -1762,6 +1764,11 @@ class Page:
             for pl in as_list(r.data.get("plans")):
                 name = get(pl, "configuration")
                 self.scan("compare 案 %s" % short(name, 40), get(pl, "report"), "plan", self.compare_src)
+        elif r.role == "sensitivity":
+            self.scan("sensitivity", r.data, "sensitivity", None)
+            for point in self._records("sensitivity", r.data, "points"):
+                if point.get("report") is not None:
+                    self.scan("sensitivity 点 " + short(point.get("id"), 40), point["report"], "plan", None)
         elif r.role == "diff":
             self.scan("diff", r.data, "diff", None)
             for side in ("from", "to"):
@@ -3186,12 +3193,131 @@ class Page:
         for r in self.runs:
             if r.role in ("check", "explain", "simulate"):
                 out.append(self.guarded("結論 %s" % r.role, lambda r=r: self._run_conclusion(r)))
+            elif r.role == "sensitivity" and r.data is not None:
+                out.append(self.guarded("sensitivity", lambda r=r: self._sensitivity_html(r)))
             elif r.role == "compare":
                 out.append(self.guarded("compare", lambda r=r: self._compare_html(r)))
         if self.repetitions:
             out.append(self.guarded("繰り返しの出力", self._repetition_html))
         out.append("</section>")
         return "".join(out)
+
+    def _sensitivity_html(self, run):
+        data = as_dict(run.data)
+        scope = as_dict(data.get("scope"))
+        mode = data.get("mode")
+        points = as_list(data.get("points"))
+        ids = [get(p, "id") for p in points]
+        rows, summaries = [], []
+        problems = []
+
+        def reject(why):
+            problems.append(self._uninterpreted("sensitivity", "summaries", why))
+            if run.verdict == "satisfied":
+                run.verdict = "unsupported"
+
+        if (data.get("schema") != "relca-sensitivity-result/v1"
+                or mode not in ("sensitivity_exhaustive", "sensitivity_simulation")
+                or scope.get("kind") != "enumerated_models"
+                or scope.get("continuous_region_checked") is not False or scope.get("robust_guarantee") is not False):
+            reject("感度分析の形式または保証範囲を確認できない")
+        if (ids != scope.get("point_ids") or not all(isinstance(i, str) and i for i in ids)
+                or len(set(ids)) != len(ids) or not ids):
+            reject("宣言した点と結果の対応を確認できない")
+        for point in points:
+            child = as_dict(get(point, "report"))
+            status = get(point, "status")
+            pid = get(point, "id")
+            digest = get(point, "source_sha256")
+            if child and (not isinstance(digest, str) or not re.fullmatch("[a-f0-9]{64}", digest)
+                          or digest != get(child, "model", "sha256")):
+                reject("点 %s の source_sha256 と model.sha256 が一致しない" % pid)
+            if status != "evaluated" or not child:
+                self.unv("sensitivity", pid, status, get(point, "reason") or "未評価")
+                if run.verdict == "satisfied":
+                    reject("未評価の点がある")
+            verdict = canon_verdict(child.get("verdict"))[0] if child else None
+            if verdict and RANK[verdict] > RANK[run.verdict]:
+                self._compare_fold("sensitivity", run.verdict, verdict, "点 %s の判定" % pid)
+            rows.append([esc(pid), esc(get(point, "model")), esc(status),
+                         verdict_badge(verdict) if verdict else "—", esc(get(point, "reason"))])
+        if not as_list(data.get("summaries")) and run.verdict == "satisfied":
+            reject("集計対象がない")
+        if not problems:
+            for summary in self._records("sensitivity", data, "summaries"):
+                name = summary.get("id")
+                if summary.get("status") == "unavailable" and summary.get("value") is None:
+                    why = summary.get("reason")
+                    self.unv("sensitivity", name, "unavailable", why)
+                    if why == "simulation_pointwise" and mode == "sensitivity_simulation":
+                        note = "標本の区間は各点で読む。極値は集計しない"
+                    elif why == "incomplete_points":
+                        note = "未評価・打切り・欠測を含むため集計なし"
+                        if summary.get("kind") == "finite_mean_extrema" and run.verdict == "satisfied":
+                            reject("平均の欠測と全体の判定が一致しない")
+                    else:
+                        reject("集計できない理由が不明")
+                        continue
+                    summaries.append([esc(name), note, "—", "—"])
+                    continue
+                try:
+                    summaries.append(self._extrema_row(summary, points, ids, mode))
+                except (ValueError, TypeError, KeyError, ZeroDivisionError):
+                    reject("%s の範囲または出典が各点の値と一致しない" % name)
+        return "".join([
+            "<h3>感度分析 (sensitivity) %s</h3>" % verdict_badge(run.verdict, run.raw_verdict),
+            '<p class="note">列挙した条件だけを比較する。点の間や範囲外は未検査。'
+            '各点のハッシュは結果内で照合し、モデルの原本とは照合していない。</p>',
+            "<p>%s</p>" % esc(scope.get("rationale")),
+            self.table(["点", "モデル", "実行状態", "判定", "理由"], rows),
+            self.table(["指標", "下限の最小値 〜 上限の最大値", "下限の出典", "上限の出典"], summaries),
+            "".join("<p>%s</p>" % why for why in problems),
+            '<p class="note">案件ごとの緩和区間では、単一の実行順で両端の値を達成できるとは限らない。</p>',
+        ])
+
+    def _extrema_row(self, summary, points, ids, mode):
+        """各点の結果と集計の対応を照合する。欠測した値は補わない。"""
+        kind, name = summary["kind"], summary["id"]
+        mean = kind == "finite_mean_extrema"
+        if (mode != "sensitivity_exhaustive" or kind not in ("finite_point_extrema", "finite_mean_extrema")
+                or summary["status"] != "available" or summary["point_ids"] != ids or not ids):
+            raise ValueError
+        path, key = ("quality/means", "name") if mean else ("properties", "id")
+        bounds, refs, definitions = [], [], []
+        for i, point in enumerate(points):
+            child = point["report"]
+            if (point["status"] != "evaluated" or child["mode"] != "exhaustive"
+                    or child["bounds"]["truncated"] is not False):
+                raise ValueError
+            items = child["quality"]["means"] if mean else child["properties"]
+            (j, row), = [(j, item) for j, item in enumerate(items) if item[key] == name]
+            refs.append({"id": ids[i], "at": "/points/%d/report/%s/%d" % (i, path, j)})
+            if mean:
+                unit = self._indicator_unit(child, "mean." + name)
+                definitions.append((MEASURE_JA[row["measure"]], FORM_JA[row["form"]], row["property"], unit))
+                v = row["value"]
+                if not unit or v["reason"] is not None or v["basis"] not in ("exact", "per_case_relaxation"):
+                    raise ValueError
+                low, high = v["lower"], v["upper"]
+            else:
+                unit = " (確率)"
+                low, high = row["probability"]["min"], row["probability"]["max"]
+            if not self._number(low) or not self._number(high) or not 0 <= Fraction(low) <= Fraction(high):
+                raise ValueError
+            if not mean and Fraction(high) > 1:
+                raise ValueError
+            bounds.append((Fraction(low), Fraction(high)))
+        lo, hi = min(x for x, _ in bounds), max(y for _, y in bounds)
+        left = [pid for pid, (x, _) in zip(ids, bounds) if x == lo]
+        right = [pid for pid, (_, y) in zip(ids, bounds) if y == hi]
+        if (refs != summary["points"] or left != summary["min_point_ids"] or right != summary["max_point_ids"]
+                or summary["value"] != {"min": str(lo), "max": str(hi)} or (mean and len(set(definitions)) != 1)):
+            raise ValueError
+        label = name
+        if mean:
+            measure, form, prop, unit = definitions[0]
+            label = "mean.%s (%s、%s%s)" % (name, measure, form, "、" + prop if prop else "")
+        return [esc(label), esc("%s 〜 %s%s" % (lo, hi, unit)), esc("、".join(left)), esc("、".join(right))]
 
     def _repetition_html(self):
         out = ["<h3>繰り返しの出力(repetition、全 report)</h3>",
@@ -4039,6 +4165,85 @@ class Page:
             out.append(self._multiplicity_html("hard の誤り率の割当て", as_dict(stats.get("multiplicity")), "m"))
         if isinstance(evaluation.get("pareto"), dict):
             out.append(self._pareto_html(evaluation["pareto"]))
+        if "series" in evaluation:
+            out.append(self._comparison_series_html(data, evaluation, reports))
+        return "".join(out)
+
+    def _comparison_series_html(self, data, evaluation, reports):
+        origin, path = "compare", "evaluation.series"
+        direction_ja = {"minimize": "小さいほど良い", "maximize": "大きいほど良い"}
+        relation_ja = {"better": "基準より良い", "worse": "基準より悪い",
+                       "equal": "基準と同値", "undetermined": "優劣は未確定"}
+
+        def quantity(row, key, signed=False):
+            pattern = r"-?(?:0|[1-9][0-9]*)(?:/[1-9][0-9]*)?" if signed else r"(?:0|[1-9][0-9]*)(?:/[1-9][0-9]*)?"
+            value = row.get(key)
+            return key in row and (value is None or (isinstance(value, str) and re.fullmatch(pattern, value)))
+
+        def display(value, unit):
+            return "算出なし" if value is None else esc(value + unit)
+
+        if get(data, "analysis") != "exhaustive" or not isinstance(evaluation["series"], list) or not evaluation["series"]:
+            return '<p class="note">%s</p>' % self._uninterpreted(origin, path, "網羅比較の結果と空でない配列が必要")
+        out = ['<h4>基準案との比較 (series)</h4>',
+               '<p class="note">差は各案の値から相手の値を引いたもの。直前の案は基準案を除いた指定順で読む。</p>']
+        objectives = as_list(evaluation.get("objectives"))
+        for i, series in enumerate(evaluation["series"]):
+            where = "%s[%d]" % (path, i)
+            objective, direction = get(series, "objective"), get(series, "direction")
+            baseline, status = get(series, "baseline"), get(series, "baseline_status")
+            if (not isinstance(objective, str) or not isinstance(direction, str) or direction not in direction_ja
+                    or not objective.startswith(direction + " ")
+                    or not any(get(row, "objective") == objective and get(row, "direction") == direction for row in objectives)
+                    or not isinstance(baseline, str) or baseline not in reports
+                    or not isinstance(status, str) or status not in PLAN_STATUS_JA
+                    or not quantity(series, "baseline_value")
+                    or (status != "admissible" and series["baseline_value"] is not None)
+                    or not isinstance(series.get("points"), list)):
+                out.append('<p class="note">%s</p>' % self._uninterpreted(
+                    origin, where, "目的・方向・基準案・状態・値・各案の形式を確認: " + short(series)))
+                continue
+            points = series["points"]
+            if [get(p, "configuration") for p in points] != [name for name in reports if name != baseline]:
+                out.append('<p class="note">%s</p>' % self._uninterpreted(origin, where, "各案が比較の指定順と一致しない"))
+                continue
+            target = objective.partition(" ")[2]
+            baseline_value = series["baseline_value"]
+            if baseline_value is None:
+                self.unv(origin, where, "not_reported", "基準案の確定値がない")
+            unit = self._indicator_unit(reports[baseline], target) or " (単位の記載なし)"
+            out.append("<p>目的 %s (%s) / 基準案 %s (%s) / 基準値 %s</p>" % (
+                esc(objective), esc(direction_ja[direction]), esc(baseline),
+                esc(PLAN_STATUS_JA[status]), display(baseline_value, unit)))
+            rows = []
+            previous_value = None
+            for j, point in enumerate(points):
+                name, status, relation = point["configuration"], point.get("status"), point.get("relation")
+                value, reversal = point.get("value"), point.get("reversal")
+                point_path = "%s.points[%d]" % (where, j)
+                if (not isinstance(status, str) or status not in PLAN_STATUS_JA
+                        or not isinstance(relation, str) or relation not in relation_ja
+                        or type(reversal) is not bool or not quantity(point, "value")
+                        or not quantity(point, "delta_from_baseline", signed=True)
+                        or not quantity(point, "delta_from_previous", signed=True)
+                        or (status != "admissible" and value is not None)
+                        or ((point["delta_from_baseline"] is not None) != (baseline_value is not None and value is not None))
+                        or ((relation != "undetermined") != (point["delta_from_baseline"] is not None))
+                        or (point["delta_from_previous"] is not None and (previous_value is None or value is None))
+                        or (reversal and relation not in ("better", "worse"))):
+                    warning = self._uninterpreted(origin, point_path, "状態・値・差・優劣・逆転の形式を確認: " + short(point))
+                    rows.append([esc(name), warning, "—", "—", "—", "—", "—"])
+                    previous_value = None
+                    continue
+                if relation == "undetermined":
+                    self.unv(origin, point_path, "not_reported", "%s と基準案の優劣を確定できない" % name)
+                unit = self._indicator_unit(reports[name], target) or " (単位の記載なし)"
+                rows.append([esc(name), esc(PLAN_STATUS_JA[status]), display(value, unit),
+                             display(point["delta_from_baseline"], unit), display(point["delta_from_previous"], unit),
+                             esc(relation_ja[relation]),
+                             "逆転あり" if reversal else "—" if relation == "undetermined" else "なし"])
+                previous_value = value
+            out.append(self.table(["案", "採否", "値", "基準案との差", "直前の案との差", "基準案との優劣", "逆転"], rows))
         return "".join(out)
 
     def _pareto_html(self, p):
@@ -4421,6 +4626,7 @@ def parse_args(argv):
     ap.add_argument("--model", required=True, help="check/explain に渡したモデルの path")
     ap.add_argument("--check", help="relca check か explain の stdout(JSON)")
     ap.add_argument("--simulate", help="relca simulate の stdout(JSON)")
+    ap.add_argument("--sensitivity", help="relca sensitivity の stdout(JSON)")
     ap.add_argument("--compare", help="relca compare の stdout(JSON)")
     ap.add_argument("--compare-model", help="compare に渡したモデルの path(案ごとの流れと sha256 照合)")
     ap.add_argument("--diff", help="relca diff の stdout(JSON)。最上位と各構成の診断を読む")

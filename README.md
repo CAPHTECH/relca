@@ -23,6 +23,7 @@ Relca は、業務の流れを小さなモデルに書き、起こりうる進�
 | 判断の所在や行使回数の導出に使う計算量を増やす | `check`、`simulate`、`explain` の `--agency-limit-scale N`(既定1、最大1000) |
 | 時間、費用、品質、人の負荷を標本で見積もる。複数の案件が同じ時刻に重なる負荷も、順序が結果に効かないと確かめられれば評価する | `simulate` |
 | 経過時間・作業・費用の期待値を `metric mean.…` で求め、`verify metric` や `compare` の必須条件・目的に使う | `check`、`explain`、`compare`。`simulate` は標本の平均だけ |
+| 基準案との優劣が変わる点や、容量を増やしても時間が縮まらない点を探す | [費用と所要時間の例](examples/compare-series.md)で `compare --mode exhaustive --baseline NAME` |
 | 現行と変更案など、複数の構成を同じ条件で並べる | `compare`、`diff` |
 | 相手ごとに変更理由を書き、能力の差し替えで説明できる差分をまとめる | `intent from A to B`、`replace X.c with Y.d`。照合は `diff` |
 | 到着量や所要時間などの前提を変えて、結論が変わるかを見る | `sensitivity` |
@@ -112,10 +113,10 @@ cargo build --release
 | `check <path> [--agency-limit-scale N]` | 有限モデルの網羅探索。切断に関わる性質は判定を保留する。倍率はAgency導出だけに使い、状態探索の予算は変えない |
 | `explain <path> [--configuration NAME] [--scenario NAME] [--agency-limit-scale N]` | check と同じ解析に、契約・安全性・デッドロックの反例と位置を加える。再生できない反例は採用しない |
 | `simulate <path> [--agency-limit-scale N]` | 宣言した反復数と seed による標本推定。解決されていない非決定に出会ったら拒否する |
-| `compare <path> --plans A,B[,C...] --mode exhaustive\|simulation` | 同じ条件の構成を並べる。宣言した必須条件と目的は、性質の検査と分けて評価する |
+| `compare <path> --plans A,B[,C...] --mode exhaustive\|simulation [--scenario NAME] [--baseline NAME]` | 同じ条件の構成を並べる。宣言した必須条件と目的は、性質の検査と分けて評価する。`--baseline` は網羅モードで基準案との差と優劣の逆転を示す |
 | `diff <path> --from A --to B` | 構成、契約、Agency(判断の主体)の差分。計算していない種類は `unchecked` に残す |
 | `mutate <path> [--set bpr-default] [--configuration NAME] [--scenario NAME] [--mutant-limit N] [--kinds k1,k2] [--sites ID1,ID2]` | 変更を生成し、検査が差を捕まえるかを調べる。受理した計算上限は既定128、最大4096。選外は明示。未対応種があれば実行0件でもexit4。未対応が無く実行0件ならvacuous/exit5 |
-| `sensitivity <manifest.json> --mode exhaustive\|simulation` | 指定した有限の点だけを分析する。連続した範囲や評価していない点は保証しない |
+| `sensitivity <manifest.json> --mode exhaustive\|simulation` | 指定した有限の点だけを分析する。網羅モードでは[期待値の範囲](docs/guide/results.md#平均の感度分析)も集計する |
 | `conform <spec> --log <events.jsonl> --scope event-contracts\|approval-burden` | 観測ログの照合。欠けた記録を成功に置き換えない |
 | `estimate <model> --log <events.jsonl> --spec <estimate-spec.json> [--configuration NAME]` | ログから確率・所要時間の候補と出所を出す。モデルは書き換えない |
 | `verify <path>` | 外部の検証エンジンにはまだ接続していない。`unsupported`、exit 4 |

@@ -262,10 +262,19 @@ fn main() {
             std::process::exit(result.verdict.exit_code());
         }
         Some("compare") => {
-            let usage = "usage: relca compare <path> --plans A,B[,C...] --mode exhaustive|simulation [--scenario NAME]";
-            let result = if let Some((path, plans, analysis, scenario)) = compare_args(&args) {
+            let usage = "usage: relca compare <path> --plans A,B[,C...] --mode exhaustive|simulation [--scenario NAME] [--baseline NAME]";
+            let result = if let Some(CompareArgs {
+                path,
+                plans,
+                analysis,
+                scenario,
+                baseline,
+            }) = compare_args(&args)
+            {
                 match std::fs::read_to_string(path) {
-                    Ok(src) => compare::compare_with_scenario(&src, &plans, analysis, scenario),
+                    Ok(src) => {
+                        compare::compare_with_baseline(&src, &plans, analysis, scenario, baseline)
+                    }
                     Err(error) => compare::input_failure_with_scenario(
                         &format!("Cannot read {path}: {error}"),
                         &plans,
@@ -479,8 +488,20 @@ fn flags<'a>(
     Some((path, options))
 }
 
-fn compare_args(args: &[String]) -> Option<(&str, Vec<&str>, compare::Analysis, Option<&str>)> {
-    let (path, options) = flags(args, &["--plans", "--mode", "--scenario"], COMPARE)?;
+struct CompareArgs<'a> {
+    path: &'a str,
+    plans: Vec<&'a str>,
+    analysis: compare::Analysis,
+    scenario: Option<&'a str>,
+    baseline: Option<&'a str>,
+}
+
+fn compare_args(args: &[String]) -> Option<CompareArgs<'_>> {
+    let (path, options) = flags(
+        args,
+        &["--plans", "--mode", "--scenario", "--baseline"],
+        COMPARE,
+    )?;
     let plans = options.get("--plans")?;
     let mode = options.get("--mode")?;
     let plans: Vec<_> = plans.split(',').collect();
@@ -492,7 +513,13 @@ fn compare_args(args: &[String]) -> Option<(&str, Vec<&str>, compare::Analysis, 
         "simulation" => compare::Analysis::Simulation,
         _ => return None,
     };
-    Some((path, plans, analysis, options.get("--scenario").copied()))
+    Some(CompareArgs {
+        path,
+        plans,
+        analysis,
+        scenario: options.get("--scenario").copied(),
+        baseline: options.get("--baseline").copied(),
+    })
 }
 
 fn diff_args(args: &[String]) -> Option<(&str, &str, &str, Option<&str>)> {

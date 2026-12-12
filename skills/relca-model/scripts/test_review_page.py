@@ -67,6 +67,64 @@ def rewrite(src, dst, fn):
     return dst
 
 
+@unittest.skipUnless(RELCA.exists() or 'RELCA_BIN' in os.environ, 'relca の binary が無い')
+class SensitivityPageTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = Path(tmp.name)
+        base = (ROOT / "fixtures/mean-people/model.relca").read_text().replace(
+            "verify reachable end.done", "verify reachable end.done\n  verify probability reached end.done within 6min >= 0")
+        self.model = self.dir / "short.relca"
+        self.model.write_text(base)
+        (self.dir / "long.relca").write_text(base.replace("fixed 2min", "fixed 4min"))
+        self.manifest = self.dir / "inputs.json"
+        self.manifest.write_text(json.dumps({
+            "schema": "relca-sensitivity/v1", "scope": {"kind": "enumerated_models", "rationale": "2分と4分"},
+            "points": [{"id": n, "model": n + ".relca", "configuration": None, "scenario": None}
+                       for n in ("short", "long")],
+            "targets": [{"kind": "mean", "id": "Cost"}, {"kind": "mean", "id": "People"},
+                        {"kind": "probability_query", "id": "probability reached #1"}],
+            "confidence": None}))
+        check, _, rc = relca(self.dir, "check", "check", self.model)
+        self.args = ["--model", self.model, "--check", check, "--check-exit", rc, "--no-mermaid"]
+
+    def show(self, path, rc):
+        with redirect_stdout(io.StringIO()):
+            text, data = page(self.dir, "review", *self.args, "--sensitivity", path, "--sensitivity-exit", rc)
+        self.assertNotIn("この節を生成できなかった", text)
+        return section(text, "conclusion"), data
+
+    def test_mean_probability_and_ownership(self):
+        result, _, rc = relca(self.dir, "result", "sensitivity", self.manifest, "--mode", "exhaustive")
+        self.assertEqual(rc, 0)
+        text, data = self.show(result, rc)
+        self.assertIn("83 〜 103 JPY", text)
+        self.assertIn("2 〜 4 分", text)
+        self.assertIn("0 〜 1 (確率)", text)
+        self.assertEqual(data["runs"][-1]["verdict"], "satisfied")
+        for mutate in (lambda d: d["summaries"][0]["value"].update(max="104"),
+                       lambda d: d["summaries"][0].update(min_point_ids=["long"]),
+                       lambda d: d["points"][0].update(source_sha256="0" * 64)):
+            path = rewrite(result, self.dir / "bad.json", mutate)
+            text, data = self.show(path, rc)
+            self.assertNotIn("83 〜 103 JPY", text)
+            self.assertNotIn("83 〜 104 JPY", text)
+            self.assertEqual(data["runs"][-1]["verdict"], "unsupported")
+            self.assertTrue(any(r[0] == "sensitivity" for r in data["unreadable"]))
+
+    def test_unavailable_and_refused(self):
+        for model in self.dir.glob("*.relca"):
+            model.write_text(model.read_text().replace("; rate B.fix per_start 2", ""))
+        for mode, expected, label in (("exhaustive", 2, "集計なし"), ("simulation", 4, "not_run")):
+            result, _, rc = relca(self.dir, mode, "sensitivity", self.manifest, "--mode", mode)
+            self.assertEqual(rc, expected)
+            text, data = self.show(result, rc)
+            self.assertIn(label, text)
+            self.assertNotIn("83 〜 103 JPY", text)
+            self.assertTrue(any(r[0] == "sensitivity" for r in data["unverified"]))
+
+
 class NumericalPageTest(unittest.TestCase):
     """実物の採取コマンドは testdata/numerical/capture.py。改変は未知・欠落の試験だけ。"""
 
@@ -2582,6 +2640,62 @@ class EstimatePageTest(unittest.TestCase):
                                 ("nondet.A.run", "not_derivable", "nondeterministic")])
         self.assertIn("A.run.duration", data["unprovenanced"])
         self.assertNotIn("relca がログから導出", text)
+
+
+@unittest.skipUnless(RELCA.exists() or 'RELCA_BIN' in os.environ, 'relca の binary が無い')
+class ComparisonSeriesPageTest(unittest.TestCase):
+    heading = "基準案との比較 (series)"
+
+    def render(self, example, plans, baseline, change=None):
+        model = ROOT / "examples" / example
+        with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()):
+            check, check_err, check_code = relca(tmp, "check", "check", model, "--configuration", baseline)
+            out, err, code = relca(tmp, "compare", "compare", model, "--plans", plans,
+                                   "--mode", "exhaustive", "--baseline", baseline)
+            self.assertEqual((check_code, code), (0, 0))
+            if change:
+                out = rewrite(out, Path(tmp) / "altered.json", change)
+            return page(tmp, "series", "--model", model, "--check", check, "--check-stderr", check_err,
+                        "--check-exit", check_code, "--compare", out, "--compare-stderr", err,
+                        "--compare-exit", code, "--no-mermaid")
+
+    def test_real_series_shows_cost_reversal_and_capacity_plateau_with_units(self):
+        text, _ = self.render("compare-cost-series.relca", "Cloud,Local79,Local80,Local81", "Cloud")
+        self.assertIn("小さいほど良い", text)
+        self.assertIn("基準案 Cloud (採用候補) / 基準値 10 JPY の最小単位", text)
+        rows = [list(map(plain, row)) for row in table_after(text, self.heading)]
+        self.assertEqual(rows, [
+            ["Local79", "採用候補", "51/5 JPY の最小単位", "1/5 JPY の最小単位", "算出なし", "基準より悪い", "なし"],
+            ["Local80", "採用候補", "10 JPY の最小単位", "0 JPY の最小単位", "-1/5 JPY の最小単位", "基準と同値", "なし"],
+            ["Local81", "採用候補", "49/5 JPY の最小単位", "-1/5 JPY の最小単位", "-1/5 JPY の最小単位", "基準より良い", "逆転あり"],
+        ])
+        text, _ = self.render("compare-capacity-series.relca", "Capacity1,Capacity2,Capacity3", "Capacity1")
+        self.assertIn("基準案 Capacity1 (採用候補) / 基準値 14 分", text)
+        rows = [list(map(plain, row)) for row in table_after(text, self.heading)]
+        self.assertEqual(rows[-1], ["Capacity3", "採用候補", "10 分", "-4 分", "0 分", "基準より良い", "なし"])
+
+    def test_unreadable_and_undetermined_points_do_not_show_a_reversal(self):
+        def corrupt(data):
+            data["evaluation"]["series"][0]["points"][-1].update(relation="<future>", reversal="true")
+
+        def undetermined(data):
+            data["evaluation"]["series"][0]["points"][-1].update(
+                value=None, delta_from_baseline=None, delta_from_previous=None,
+                status="excluded", relation="undetermined", reversal=False)
+
+        args = ("compare-cost-series.relca", "Cloud,Local79,Local80,Local81", "Cloud")
+        text, data = self.render(*args, change=corrupt)
+        self.assertIn("&lt;future&gt;", text)
+        self.assertNotIn("<future>", text)
+        self.assertNotIn("逆転あり", text)
+        path = "evaluation.series[0].points[2]"
+        self.assertTrue(any(path in alert[1] for alert in data["alerts"]))
+        self.assertTrue(any(path == row[1] for row in data["unverified"]))
+        text, data = self.render(*args, change=undetermined)
+        rows = [list(map(plain, row)) for row in table_after(text, self.heading)]
+        self.assertEqual(rows[-1], ["Local81", "条件を満たさず採用候補外", "算出なし", "算出なし",
+                                    "算出なし", "優劣は未確定", "—"])
+        self.assertTrue(any(path == row[1] for row in data["unverified"]))
 
 
 if __name__ == "__main__":

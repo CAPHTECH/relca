@@ -1,7 +1,7 @@
 //! I12: extrema over the declared, complete finite points only. A scheduler
 //! range is not a model interval; simulation CIs are never scalar extrema.
 use super::input::{Mode, Target};
-use crate::probability::{ProbabilityRange, Rational};
+use crate::{metrics::MetricNumber, probability::ProbabilityRange};
 use serde::{Deserialize, Serialize};
 fn nullable<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
     d: D,
@@ -20,10 +20,16 @@ pub struct Summary {
     #[serde(deserialize_with = "nullable")]
     pub reason: Option<SummaryReason>,
     #[serde(deserialize_with = "nullable")]
-    pub value: Option<ProbabilityRange>,
+    pub value: Option<Extrema>,
     pub min_point_ids: Vec<String>,
     pub max_point_ids: Vec<String>,
     pub limitation: String,
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Extrema {
+    pub min: MetricNumber,
+    pub max: MetricNumber,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -36,6 +42,7 @@ pub struct PointReference {
 #[serde(rename_all = "snake_case")]
 pub enum SummaryKind {
     FinitePointExtrema,
+    FiniteMeanExtrema,
     SimulationPointwise,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -56,39 +63,127 @@ pub(super) struct Input {
     pub evaluated: bool,
     pub report: Option<serde_json::Value>,
 }
+fn range(row: &serde_json::Value, mean: bool) -> Option<Extrema> {
+    if mean {
+        let v = &row["value"];
+        if !v["reason"].is_null()
+            || !matches!(v["basis"].as_str(), Some("exact" | "per_case_relaxation"))
+        {
+            return None;
+        }
+        let min = serde_json::from_value(v["lower"].clone()).ok()?;
+        let max = serde_json::from_value(v["upper"].clone()).ok()?;
+        return (min <= max).then_some(Extrema { min, max });
+    }
+    let p: ProbabilityRange = serde_json::from_value(row["probability"].clone()).ok()?;
+    Some(Extrema {
+        min: MetricNumber(p.min.0),
+        max: MetricNumber(p.max.0),
+    })
+}
+
 pub(super) fn collect(mode: Mode, targets: &[Target], points: &[Input]) -> Vec<Summary> {
-    targets.iter().map(|target| {
-        let mut complete = !points.is_empty();
-        let mut ranges = Vec::new();
-        let references = points.iter().enumerate().map(|(i,p)| {
+    targets
+        .iter()
+        .map(|target| summarize(mode, target, points))
+        .collect()
+}
+
+fn summarize(mode: Mode, target: &Target, points: &[Input]) -> Summary {
+    let mean = target.kind == "mean";
+    let (path, key) = if mean {
+        ("/quality/means", "name")
+    } else {
+        ("/properties", "id")
+    };
+    let mut ranges = Vec::new();
+    let references = points
+        .iter()
+        .enumerate()
+        .map(|(i, p)| {
             let host = p.report.as_ref();
-            let property = host.as_ref().and_then(|h| h["properties"].as_array()).and_then(|rows| rows.iter().enumerate().find(|(_,q)| q["id"]==target.id));
-            if !p.evaluated || host.as_ref().is_none_or(|h| h["bounds"]["truncated"]!=false) {
-                complete = false;
+            let row = host
+                .and_then(|h| h.pointer(path)?.as_array())
+                .and_then(|rows| rows.iter().enumerate().find(|(_, q)| q[key] == target.id));
+            if p.evaluated
+                && host.is_some_and(|h| h["bounds"]["truncated"] == false)
+                && let Some((_, q)) = row
+                && let Some(value) = range(q, mean)
+            {
+                ranges.push((&p.id, value));
             }
-            if let Some((_,q)) = property {
-                match serde_json::from_value::<ProbabilityRange>(q["probability"].clone()) {
-                    Ok(range) if range.min.valid() && range.max.valid() && range.min<=range.max => ranges.push((p.id.clone(),range)),
-                    _ => complete = false,
-                }
-            } else { complete = false; }
-            PointReference {id:p.id.clone(),at:property.map(|(j,_)|format!("/points/{i}/report/properties/{j}"))}
-        }).collect();
-        let (value,min_point_ids,max_point_ids) = if mode==Mode::Exhaustive && complete {
-            let min = ranges.iter().map(|(_,p)|&p.min).min().cloned().unwrap_or_else(Rational::zero);
-            let max = ranges.iter().map(|(_,p)|&p.max).max().cloned().unwrap_or_else(Rational::zero);
-            let mins = ranges.iter().filter(|(_,p)|p.min==min).map(|(id,_)|id.clone()).collect();
-            let maxs = ranges.iter().filter(|(_,p)|p.max==max).map(|(id,_)|id.clone()).collect();
-            (Some(ProbabilityRange {min,max}),mins,maxs)
-        } else { (None,vec![],vec![]) };
-        let available = value.is_some();
-        Summary {id:target.id.clone(),point_ids:points.iter().map(|p|p.id.clone()).collect(),points:references,
-            kind:if mode==Mode::Exhaustive {SummaryKind::FinitePointExtrema} else {SummaryKind::SimulationPointwise},
-            status:if available {SummaryStatus::Available} else {SummaryStatus::Unavailable},
-            reason:if available {None} else if mode==Mode::Simulation && points.iter().all(|p| p.evaluated && p.report.as_ref().is_some_and(|r|r["bounds"]["truncated"]==false && r["simulation"]["replications"].as_u64().is_some_and(|n|n>0 && r["simulation"]["completed_replications"]==n))) {Some(SummaryReason::SimulationPointwise)} else {Some(SummaryReason::IncompletePoints)},
-            value,min_point_ids,max_point_ids,
-            limitation:if mode==Mode::Exhaustive {"enumerated_points_only; scheduler_endpoints_may_come_from_different_schedules; no_continuous_region_or_robust_guarantee"} else {"pointwise_suite_adjusted_sampling_error_only; not_model_or_aleatory_width; no_continuous_region_or_robust_guarantee"}.into()}
-    }).collect()
+            PointReference {
+                id: p.id.clone(),
+                at: row.map(|(j, _)| format!("/points/{i}/report{path}/{j}")),
+            }
+        })
+        .collect();
+    let complete = mode == Mode::Exhaustive && !points.is_empty() && ranges.len() == points.len();
+    let value = complete.then(|| Extrema {
+        min: ranges.iter().map(|(_, r)| &r.min).min().unwrap().clone(),
+        max: ranges.iter().map(|(_, r)| &r.max).max().unwrap().clone(),
+    });
+    let mut min_point_ids = Vec::new();
+    let mut max_point_ids = Vec::new();
+    if let Some(v) = &value {
+        for (id, r) in ranges {
+            if r.min == v.min {
+                min_point_ids.push(id.clone());
+            }
+            if r.max == v.max {
+                max_point_ids.push(id.clone());
+            }
+        }
+    }
+    let kind = match mode {
+        Mode::Simulation => SummaryKind::SimulationPointwise,
+        Mode::Exhaustive if mean => SummaryKind::FiniteMeanExtrema,
+        Mode::Exhaustive => SummaryKind::FinitePointExtrema,
+    };
+    let reason = if complete {
+        None
+    } else if mode == Mode::Simulation
+        && points.iter().all(|p| {
+            p.evaluated
+                && p.report.as_ref().is_some_and(|r| {
+                    r["bounds"]["truncated"] == false
+                        && r["simulation"]["replications"].as_u64().is_some_and(|n| {
+                            n > 0 && r["simulation"]["completed_replications"] == n
+                        })
+                })
+        })
+    {
+        Some(SummaryReason::SimulationPointwise)
+    } else {
+        Some(SummaryReason::IncompletePoints)
+    };
+    let limitation = match kind {
+        SummaryKind::FinitePointExtrema => {
+            "enumerated_points_only; scheduler_endpoints_may_come_from_different_schedules; no_continuous_region_or_robust_guarantee"
+        }
+        SummaryKind::FiniteMeanExtrema => {
+            "enumerated_points_only; bounds_may_be_per_case_relaxations; no_continuous_region_or_robust_guarantee"
+        }
+        SummaryKind::SimulationPointwise => {
+            "pointwise_suite_adjusted_sampling_error_only; not_model_or_aleatory_width; no_continuous_region_or_robust_guarantee"
+        }
+    };
+    Summary {
+        id: target.id.clone(),
+        point_ids: points.iter().map(|p| p.id.clone()).collect(),
+        points: references,
+        kind,
+        status: if complete {
+            SummaryStatus::Available
+        } else {
+            SummaryStatus::Unavailable
+        },
+        reason,
+        value,
+        min_point_ids,
+        max_point_ids,
+        limitation: limitation.into(),
+    }
 }
 
 #[cfg(test)]

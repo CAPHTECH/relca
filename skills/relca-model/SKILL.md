@@ -1,6 +1,6 @@
 ---
 name: relca-model
-description: 業務の説明から Relca のモデル(.relca)を起こし、relca の check・explain・compare・simulate・mutate・diff・verify で検査し、結果と確かめていない範囲を人間が確認できる HTML ページにして渡すときに使う。Relca 本体の実装や受入 fixture の作成には使わない。
+description: 業務の説明から Relca のモデル(.relca)を起こし、relca の check・explain・compare・sensitivity・simulate・mutate・diff・verify で検査し、結果と確かめていない範囲を人間が確認できる HTML ページにして渡すときに使う。Relca 本体の実装や受入 fixture の作成には使わない。
 ---
 
 # relca-model
@@ -47,7 +47,8 @@ Relca は業務フローを DSL で書き、検査・比較・標本推定する
 |---|---|---|
 | `relca check <m> [--configuration N] [--scenario N]` | 上限(bounds)内の全状態を展開して性質を判定 | 最初に必ず回す。複数 configuration なら `--configuration` が必須 |
 | `relca explain <m> [--configuration N] [--scenario N]` | check と同じ解析に反例と DSL 位置を足す | 反例は一つの例で原因ではない。確率の性質には反例が出ない |
-| `relca compare <m> --plans A,B --mode <mode>` | 案を並べ、宣言があれば必須条件と目的を評価する | モードは `exhaustive` または `simulation`。順位・総合点は出さない。Cut が違えば mismatch |
+| `relca compare <m> --plans A,B[,C] --mode <mode> [--baseline N]` | 同一モデル内の構成を並べ、宣言した必須条件と目的を評価する | 基準案との比較は `exhaustive` で目的を宣言し、`N` を `--plans` から選ぶ。Cut が違えば mismatch |
+| `relca sensitivity <manifest> --mode exhaustive` | 同じ問いを保つ複数のモデルを有限点として集約する | 平均は manifest の `targets` に `{"kind":"mean","id":"Cost"}` のように指定する |
 | `relca diff <m> --from N --to N` | 構成と Agency の差分 | 変更前と変更後の構成を指定する。intent に無い差分は W-DIFF-1 |
 | `relca simulate <m> [--configuration N] [--scenario N]` | 標本推定 | 未解決の非決定に出会うと unsupported。同時刻に残った順序を入れ替えて結果が一致する場合は先へ進める。全スケジュールの安全性検証ではない |
 | `relca mutate <m> [--set bpr-default]` | 検査がわざと壊したモデルを捕まえるか | 検出数は検出率でもモデルの強さでもない |
@@ -64,6 +65,8 @@ satisfied 以外は exit 0 にならない。exit と JSON の verdict が食い
 
 拒否に当たったら、書き換える前に stderr の補足行(または JSON の `diagnostics[].detail`)を読む。
 示された文を確認し、`kind` に応じて [拒否に当たったとき](references/unsupported.md#拒否に当たったとき)の手順を選ぶ。
+
+目的ごとに基準案との差や優劣の逆転を見るときは、変えたい条件の順に構成を並べて `compare --baseline` を使う。`compare [...]` の宣言があれば `--plans` は宣言と同じ並びにする(違うと `E-CONF-0`)。同じ指標を複数モデルの前提で評価し、列挙点の範囲を見るときは `sensitivity` を使う。未評価の条件の結論は保留する。[結果の読み方](references/results.md#基準案との差と優劣の逆転)
 
 ### 再送を含むモデル
 
@@ -106,6 +109,7 @@ python3 skills/relca-model/scripts/review_page.py \
   --check out/explain.json --check-exit 1 --check-stderr out/explain.err \
   --simulate out/simulate.json --simulate-exit 4 --simulate-stderr out/simulate.err \
   --compare out/compare.json --compare-exit 1 --compare-model configurations.relca \
+  --sensitivity out/sensitivity.json --sensitivity-exit 0 --sensitivity-stderr out/sensitivity.err \
   --mutate out/mutate.json --mutate-exit 4 \
   --assumptions out/assumptions.json \
   -o out/review.html
@@ -123,15 +127,18 @@ python3 skills/relca-model/scripts/review_page.py \
 `target` はページの「モデルの数値・選択の宣言と出所」の表に出る名前を使う。例: `<Actor>.<Capability>.duration`、`kernel.<名前>`、`<Actor>.<潜在変数>`(初期分布)、`<Actor>.capacity`、`metrics.rate.<対象>`、`metrics.window`、`policy`、`arrivals`、`scenario.<名前>.arrivals`、`verify.probability#<k>`、`contract.<名前>#<k>`、`retry.<結果の名前>`(上限回数・間隔・尽きたときの行先)、`response_loss.<結果の名前>`、`<Actor>.<Capability>.idempotency`、`<Actor>.<Capability>.effect_scope`(同じ結果の名前が複数の process にあれば `retry.<process>.<結果の名前>`)。宣言に対応しない target と、重複した target は警告になる。
 status は placeholder / confirmed(`confirmed_by` 必須)/ measured(`source` 必須)。必須の欄が無い・知らない status はすべて placeholder として扱う。どの status でも「確かめられた値」にはならない。申告の無い宣言は「出所の申告なし」として冒頭に数える。
 
-`--check` には check か explain の JSON を渡す(explain なら反例が出る)。他は任意。`--no-mermaid` で外部 script を入れない。
+`--check` は必須。check か explain の JSON を渡す(explain なら反例が出る)。他は任意。`--no-mermaid` で外部 script を入れない。
+比較案のハッシュを照合するには、`--model` と同じファイルでも `--compare-model` に指定する。
+感度分析も載せるなら `--sensitivity FILE --sensitivity-exit N [--sensitivity-stderr FILE]` を足し、実際の終了コードを渡す。独立した複数モデルの集約なので、モデル照合は各点の `source_sha256` とその子レポートの `model.sha256` の間で行う。
 diff の診断も載せるなら `--diff out/diff.json --diff-exit N --diff-stderr out/diff.err` を足し、N に実際の終了コードを渡す。diff に別のモデルを使った場合は `--diff-model` で渡す。diff の差分表はページで再現しない。
 ページは単一の HTML で、流れ図だけ cdn.jsdelivr.net の Mermaid(版固定)を読む。読めなくても表が同じ内容を持つ。
 冒頭に入力の sha256・verdict・exit・生成時刻・relca の版・上限、続いて「確かめられていないもの・警告」、その後に 3 段(業務との照合・結論・検査の効き)。
 
 結論では平均・cohort・分位点を、集計対象、単位、算出根拠と一緒に読む。区間は両端を表示し、値を出せなかった理由や下限は分けて記す。simulate の平均は標本値で、打切りがあれば点を出さない。指標の合否は `metric_checks` の表、compare の採用候補と目的は `hard` と `objectives` の表で別々に読む。
+`evaluation.series` の目的ごとの基準差・前点との差・逆転は採用条件や各案の合否と分けて読む。感度分析では最上位の判定、各点の判定、平均の集計範囲とその端点を与えた点を確認する。差や集計値が `null` の理由は元の目的値や各点の報告に戻って確かめる。
 負荷の表には処理件数、稼働率、待ち、作業などを載せる。`scenario.contest_not_filed` がある値はその異議が起票されない場合に限る。W-CONTEST-1 と「評価から外した」行も確認する。`simulation.same_time` はこの実行で順序による違いがなかったことの記録で、他の順序や標本経路での安全性を保証しない。
 
-「確かめられていないもの」は、check・explain・simulate、compare と diff の最上位と各案、mutate の最上位と original から、報告の種類に応じて集める。最上位と各案をまとめた判定の照合は compare だけ。diff は変更前後を個別に読む。詳しくは [全体の verdict](references/results.md#全体の-verdict) を参照する。
+「確かめられていないもの」は、check・explain・simulate、compare と diff の最上位と各案、sensitivity の最上位と各点、mutate の最上位と original から、報告の種類に応じて集める。compare は各案と必須条件をまとめて判定を照合する。sensitivity は最上位の判定が各点より軽くないかを確認する。diff は変更前後を個別に読む。詳しくは [全体の verdict](references/results.md#全体の-verdict) を参照する。
 Cut の未宣言・loses の欠け、構文解析の失敗、計算の切断、未判定の性質や指標条件、除外された行、数値を算出できなかった理由、mismatch も出力に応じて拾う。未知の根拠・理由・判定は「未解釈」として警告に残す。mutate の繰り返しに起因する未対応は未検出に数えない。
 冒頭の欄には他に、relca が自分で申告した未検査(`unchecked`・`agency.unchecked`・`cut.unchecked`・`explanation.unchecked`)、全入力の W-* 警告、回していないコマンド、Agency の観点で not_derived・basis unknown のもの、mechanism_unmodeled の性質、AI の仮置き、人が確かめる必要のある AI 申告、出所の申告なしの宣言、ページが読まなかった最上位の鍵を出す。全部が空のときだけ「この入力の範囲で検出されたものは無い」と出す。
 変異体の report は、Cut の保留と W-CUT-2 の診断を拾う。性質などの判定は走査しない。

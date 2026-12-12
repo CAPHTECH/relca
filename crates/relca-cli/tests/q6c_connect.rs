@@ -26,7 +26,7 @@ fn diagnostics(v: &Value, prefix: &str) -> String {
                 d["message"].as_str().unwrap()
             );
             if prefix == "sensitivity: " && ["a", "b"].into_iter().any(|point| {
-                d["message"] == format!("sensitivity_feature_combination: point {point:?}: sensitivity_feature_combination: point {point:?}: contract projection: q6_feature_combination: degradation sensitivity not connected")
+                d["message"] == format!("sensitivity_feature_combination: point {point:?}: contract projection: q6_feature_combination: degradation sensitivity not connected")
             }) {
                 assert_eq!(d["detail"], json!({
                     "reason":"sensitivity_feature_combination", "cause":"sensitivity_degradation_projection",

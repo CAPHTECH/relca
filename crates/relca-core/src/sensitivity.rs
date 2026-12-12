@@ -7,6 +7,6 @@ pub mod run;
 pub mod source;
 pub mod statistics;
 mod summary;
-pub use summary::{PointReference, Summary, SummaryKind, SummaryReason, SummaryStatus};
+pub use summary::{Extrema, PointReference, Summary, SummaryKind, SummaryReason, SummaryStatus};
 mod validation;
 pub mod wire;

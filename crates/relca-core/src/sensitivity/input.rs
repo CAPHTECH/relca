@@ -204,6 +204,15 @@ impl Manifest {
                 "more than 256 declared points",
             ));
         }
+        if mode == Mode::Simulation && self.targets.iter().any(|t| t.kind == "mean") {
+            return Err(InputError::new(
+                FeatureUnsupported,
+                "mean targets require exhaustive analysis",
+            )
+            .projection(ProjectionDiagnostic::Unconnected(
+                "sensitivity_simulation_mean",
+            )));
+        }
         let confidence_ok = match (mode, &self.confidence) {
             (Mode::Exhaustive, None) => true,
             (Mode::Simulation, Some(c)) => c > &Rational::zero() && c < &Rational::one(),
@@ -230,10 +239,10 @@ impl Manifest {
         }
         let mut targets = BTreeSet::new();
         for t in &self.targets {
-            if t.kind != "probability_query" {
+            if !matches!(t.kind.as_str(), "probability_query" | "mean") {
                 return Err(InputError::new(
                     SchemaUnsupported,
-                    "only probability_query targets are supported",
+                    "supported target kinds are probability_query and mean",
                 )
                 .projection(ProjectionDiagnostic::Unconnected("manifest_target_kind")));
             }
@@ -377,6 +386,40 @@ mod tests {
         );
         v = control();
         v["points"][1]["id"] = v["points"][0]["id"].clone();
+        assert_eq!(
+            decode(&v)
+                .unwrap()
+                .validate(Mode::Exhaustive)
+                .unwrap_err()
+                .kind,
+            FailureKind::TargetInvalid
+        );
+    }
+    #[test]
+    fn mean_targets_are_exhaustive_only() {
+        let mut v = control();
+        let mean = json!({"kind":"mean","id":"Lead"});
+        v["targets"].as_array_mut().unwrap().push(mean.clone());
+        decode(&v).unwrap().validate(Mode::Exhaustive).unwrap();
+        assert_eq!(
+            decode(&v)
+                .unwrap()
+                .validate(Mode::Simulation)
+                .unwrap_err()
+                .kind,
+            FailureKind::FeatureUnsupported
+        );
+        v["confidence"] = json!("7/8");
+        assert_eq!(
+            decode(&v)
+                .unwrap()
+                .validate(Mode::Simulation)
+                .unwrap_err()
+                .kind,
+            FailureKind::FeatureUnsupported
+        );
+        v["confidence"] = Value::Null;
+        v["targets"].as_array_mut().unwrap().push(mean);
         assert_eq!(
             decode(&v)
                 .unwrap()

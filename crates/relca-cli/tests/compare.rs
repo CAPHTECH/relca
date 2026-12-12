@@ -344,3 +344,145 @@ fn c_cli_all_16_new_invocations_match_independent_expectations() {
         invocation.compare(&expected, &actual).unwrap();
     }
 }
+
+#[test]
+fn c_cli_baseline_series_reports_cost_reversal_and_capacity_plateau() {
+    for (name, plans, baseline, objective, baseline_value, expected) in [
+        (
+            "compare-cost-series.relca",
+            "Cloud,Local79,Local80,Local81",
+            "Cloud",
+            "minimize mean.Cost",
+            "10",
+            json!([
+                ["Local79", "admissible", "51/5", "1/5", null, "worse", false],
+                ["Local80", "admissible", "10", "0", "-1/5", "equal", false],
+                [
+                    "Local81",
+                    "admissible",
+                    "49/5",
+                    "-1/5",
+                    "-1/5",
+                    "better",
+                    true
+                ]
+            ]),
+        ),
+        (
+            "compare-capacity-series.relca",
+            "Capacity1,Capacity2,Capacity3",
+            "Capacity1",
+            "minimize mean.Lead",
+            "14",
+            json!([
+                ["Capacity2", "admissible", "10", "-4", null, "better", false],
+                ["Capacity3", "admissible", "10", "-4", "0", "better", false]
+            ]),
+        ),
+    ] {
+        let example = root().join("../examples").join(name);
+        let args = [
+            "compare",
+            example.to_str().unwrap(),
+            "--plans",
+            plans,
+            "--mode",
+            "exhaustive",
+            "--baseline",
+            baseline,
+        ];
+        let (ordinary, ordinary_stderr) = run(&args[..6], 0);
+        assert!(ordinary["evaluation"].get("series").is_none());
+        let (mut actual, stderr) = run(&args, 0);
+        fixture_match::validate_compare_wire(&actual).unwrap();
+        assert_eq!(stderr, ordinary_stderr);
+        let mut forged = actual.clone();
+        forged["evaluation"]["series"][0]["points"][0]["delta_from_baseline"] = json!("0");
+        assert!(fixture_match::validate_compare_wire(&forged).is_err());
+        let series = actual["evaluation"]
+            .as_object_mut()
+            .unwrap()
+            .remove("series")
+            .unwrap();
+        let rows = series.as_array().unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["objective"], objective);
+        assert_eq!(rows[0]["direction"], "minimize");
+        assert_eq!(rows[0]["baseline"], baseline);
+        assert_eq!(rows[0]["baseline_status"], "admissible");
+        assert_eq!(rows[0]["baseline_value"], baseline_value);
+        let points: Vec<_> = rows[0]["points"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|point| {
+                json!([
+                    point["configuration"],
+                    point["status"],
+                    point["value"],
+                    point["delta_from_baseline"],
+                    point["delta_from_previous"],
+                    point["relation"],
+                    point["reversal"],
+                ])
+            })
+            .collect();
+        assert_eq!(json!(points), expected);
+        for field in ["verdict", "plans", "tables", "evaluation"] {
+            assert_eq!(actual[field], ordinary[field], "{field}");
+        }
+    }
+}
+
+#[test]
+fn c_cli_baseline_series_rejects_invalid_or_unsupported_requests() {
+    let example = root().join("../examples/compare-cost-series.relca");
+    let example = example.to_str().unwrap();
+    let without_objectives = path("compare-terminal");
+    for (source, plans, mode, baseline, exit, verdict, code) in [
+        (
+            example,
+            "Cloud,Local79,Local80",
+            "exhaustive",
+            "Local81",
+            3,
+            "invalid",
+            "E-SYN-0",
+        ),
+        (
+            example,
+            "Cloud,Local79,Local80,Local81",
+            "simulation",
+            "Cloud",
+            4,
+            "unsupported",
+            "U-SEM-0",
+        ),
+        (
+            without_objectives.as_str(),
+            "Aplan,Bplan",
+            "exhaustive",
+            "Aplan",
+            3,
+            "invalid",
+            "E-NAME-0",
+        ),
+    ] {
+        let (report, _) = run(
+            &[
+                "compare",
+                source,
+                "--plans",
+                plans,
+                "--mode",
+                mode,
+                "--baseline",
+                baseline,
+            ],
+            exit,
+        );
+        assert_eq!(report["verdict"], verdict);
+        diagnostic(&report, code);
+        assert!(report["evaluation"].get("series").is_none());
+    }
+}

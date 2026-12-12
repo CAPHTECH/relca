@@ -491,7 +491,7 @@ fn sensitivity_projection_and_completion_refusals_have_no_location() {
         let manifest = json!({"schema":"relca-sensitivity/v1", "scope":{"kind":"enumerated_models","rationale":"test"},
             "confidence":confidence,"points":[{"id":"p","model":point.file_name().unwrap().to_str().unwrap(),"scenario":null,"configuration":configuration}],
             "targets":[{"kind":"probability_query","id":"probability reached #1"}]});
-        let message = format!("{reason}: point \"p\": {reason}: point \"p\": {message}");
+        let message = format!("{reason}: point \"p\": {message}");
         refusal(invoke("sensitivity", &manifest.to_string(), &["--mode", mode]), "U-SEM-0", &message, (reason, cause), Value::Null, vec![]);
     }
 }

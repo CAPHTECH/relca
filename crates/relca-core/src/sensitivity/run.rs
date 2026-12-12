@@ -62,7 +62,7 @@ pub fn run(path: &Path, mode: Mode) -> SensitivityReport {
                 } else {
                     "sensitivity_model_invalid"
                 };
-                refuse_model(&mut r, i, s, reason, None, ds);
+                refuse_model(&mut r, i, s, reason, None, ds, true);
                 models.push(None);
                 continue;
             }
@@ -74,7 +74,7 @@ pub fn run(path: &Path, mode: Mode) -> SensitivityReport {
         });
         let checked = (|| {
             r.points[i].effective_inputs = Some(EffectiveInputs::from_model(&model)?);
-            let contract = Contract::from_model(&model)?;
+            let contract = Contract::for_targets(&model, &m.targets)?;
             contract.validate_targets(&m.targets)?;
             if mode == Mode::Exhaustive && model.arrival_distribution.is_some() {
                 return Err(InputError::new(
@@ -119,8 +119,10 @@ pub fn run(path: &Path, mode: Mode) -> SensitivityReport {
             Ok(())
         })();
         if let Err(e) = checked {
+            // InputError already names the reason and point: prefix it once.
             let e = e.at_point(&s.point().id);
-            refuse_model(&mut r, i, s, e.reason(), Some(&model), vec![e.diagnostic()]);
+            let d = vec![e.diagnostic()];
+            refuse_model(&mut r, i, s, e.reason(), Some(&model), d, false);
         }
         models.push(Some(model));
     }
@@ -175,6 +177,7 @@ pub fn run(path: &Path, mode: Mode) -> SensitivityReport {
                 failure.reason,
                 Some(model),
                 failure.diagnostics,
+                true,
             );
         }
     }
@@ -254,6 +257,7 @@ fn refuse_model(
     reason: &str,
     model: Option<&crate::ir::Model>,
     mut ds: Vec<Diagnostic>,
+    prefix: bool,
 ) {
     let p = &mut r.points[i];
     p.status = PointStatus::Refused;
@@ -273,7 +277,9 @@ fn refuse_model(
     });
     diag::locate(s.source(), &mut ds);
     r.diagnostics.extend(ds.into_iter().map(|mut d| {
-        d.message = format!("{reason}: point {:?}: {}", s.point().id, d.message);
+        if prefix {
+            d.message = format!("{reason}: point {:?}: {}", s.point().id, d.message);
+        }
         d
     }));
 }
@@ -374,5 +380,99 @@ mod tests {
             assert_eq!(json!(decoded), v);
             assert_eq!(v["scope"]["planned"], v["scope"]["evaluated"]);
         }
+    }
+}
+
+#[cfg(test)]
+mod mean_tests {
+    use super::*;
+    use serde_json::json;
+    use std::fs;
+
+    #[test]
+    fn mean_extrema_from_real_points_and_fail_closed() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../.tmp")
+            .join(format!("sensitivity-means-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let manifest = dir.join("manifest.json");
+        fs::write(
+            &manifest,
+            json!({
+                "schema": "relca-sensitivity/v1",
+                "scope": {"kind": "enumerated_models", "rationale": "mean sensitivity hand calculation"},
+                "points": [
+                    {"id": "base", "model": "base.relca", "configuration": null, "scenario": null},
+                    {"id": "longer", "model": "longer.relca", "configuration": null, "scenario": null}
+                ],
+                "targets": [
+                    {"kind": "mean", "id": "Lead"},
+                    {"kind": "mean", "id": "People"},
+                    {"kind": "mean", "id": "Cost"}
+                ],
+                "confidence": null
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        let base = include_str!("../../../../fixtures/mean-people/model.relca").replace(
+            "  metric mean.Work = mean(work)",
+            "  metric mean.Lead = mean(elapsed, case.Done)",
+        );
+        let longer = base.replace("duration fixed 2min", "duration fixed 4min");
+        let execute = |base: &str, longer: &str| {
+            fs::write(dir.join("base.relca"), base).unwrap();
+            fs::write(dir.join("longer.relca"), longer).unwrap();
+            let report = run(&manifest, Mode::Exhaustive);
+            report.validate().unwrap();
+            report
+        };
+
+        let report = execute(&base, &longer);
+        assert_eq!(report.verdict, crate::Verdict::Satisfied);
+        let output = json!(report);
+        // Increasing A from 2 to 4 min adds 2 min elapsed, 2 person-min,
+        // and 20 JPY. Anonymous B and start charges are the same.
+        for (index, (id, min, max)) in [
+            ("Lead", "5", "7"),
+            ("People", "2", "4"),
+            ("Cost", "83", "103"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let row = &output["summaries"][index];
+            assert_eq!(row["id"], id);
+            assert_eq!(row["kind"], "finite_mean_extrema");
+            assert_eq!(row["value"], json!({"min": min, "max": max}));
+            assert_eq!(row["min_point_ids"], json!(["base"]));
+            assert_eq!(row["max_point_ids"], json!(["longer"]));
+        }
+        let decoded: SensitivityReport = serde_json::from_value(output.clone()).unwrap();
+        decoded.validate().unwrap();
+        let mut forged = output;
+        forged["summaries"][2]["value"]["max"] = json!("104");
+        assert!(serde_json::from_value::<SensitivityReport>(forged).is_err());
+
+        let changed = longer.replace("mean(named_people_work)", "mean(work)");
+        let mismatch = execute(&base, &changed);
+        assert_eq!(mismatch.verdict, crate::Verdict::Invalid);
+        assert_eq!(mismatch.scope.evaluated, Some(0));
+        assert!(mismatch.diagnostics.iter().any(|d| {
+            d.message.contains("sensitivity_contract_mismatch") && d.message.contains("/quality")
+        }));
+
+        let without_rate = |source: &str| source.replace("; rate B.fix per_start 2", "");
+        let missing = execute(&without_rate(&base), &without_rate(&longer));
+        assert_eq!(missing.verdict, crate::Verdict::Inconclusive);
+        assert_eq!(missing.scope.evaluated, Some(2));
+        let output = json!(missing);
+        assert_eq!(
+            output["summaries"][0]["value"],
+            json!({"min": "5", "max": "7"})
+        );
+        assert!(output["summaries"][2]["value"].is_null());
+        fs::remove_dir_all(dir).unwrap();
     }
 }

@@ -3,6 +3,7 @@
 //! validated inverse projection. No entire arbitrary subtree is ignored.
 use super::*;
 use serde_json::json;
+use std::cmp::Ordering;
 use std::collections::BTreeSet;
 
 fn strings() -> Ty {
@@ -96,6 +97,19 @@ pub(super) fn schema() -> Ty {
         ("verdict", Verdict),
         ("reason", OneOf(vec![reason(), metric_check_reason()])),
     ]);
+    let plan_status = || Lit(&["admissible", "excluded", "undetermined"]);
+    let point = Obj(vec![
+        ("configuration", Str),
+        ("status", plan_status()),
+        ("value", nullable(MetricNumber)),
+        ("delta_from_baseline", nullable(Str)),
+        ("delta_from_previous", nullable(Str)),
+        (
+            "relation",
+            Lit(&["better", "worse", "equal", "undetermined"]),
+        ),
+        ("reversal", Bool),
+    ]);
     Obj(vec![
         ("rules", Lit(&["compare-evaluation-p1-1"])),
         (
@@ -139,7 +153,7 @@ pub(super) fn schema() -> Ty {
                 ("configuration", Str),
                 ("verify_verdict", Verdict),
                 ("hard_verdict", Verdict),
-                ("status", Lit(&["admissible", "excluded", "undetermined"])),
+                ("status", plan_status()),
                 ("reasons", Arr(Box::new(plan_reason))),
             ]))),
         ),
@@ -150,6 +164,17 @@ pub(super) fn schema() -> Ty {
                 ("direction", Lit(&["minimize", "maximize"])),
                 ("values", Arr(Box::new(objective_cell))),
             ]))),
+        ),
+        (
+            "series",
+            OptionalField(Box::new(Arr(Box::new(Obj(vec![
+                ("objective", Str),
+                ("direction", Lit(&["minimize", "maximize"])),
+                ("baseline", Str),
+                ("baseline_status", plan_status()),
+                ("baseline_value", nullable(MetricNumber)),
+                ("points", Arr(Box::new(point))),
+            ]))))),
         ),
         (
             "pareto",
@@ -653,6 +678,9 @@ pub(super) fn validate(v: &Value) -> Result<(), String> {
         return Err("root hard fold".into());
     }
     validate_pareto(ev, sim)?;
+    if let Some(series) = ev.get("series") {
+        validate_series(series.as_array().unwrap(), objectives, ep, sim)?;
+    }
     let pairs = v["tables"]["agency"]
         .as_array()
         .ok_or("missing Agency pairs")?;
@@ -715,16 +743,128 @@ pub(super) fn validate(v: &Value) -> Result<(), String> {
     } else {
         vec!["compare.purpose", "compare.hard", "compare.pareto"]
     };
+    let purpose = aa
+        .iter()
+        .find(|a| a["field"] == "compare.purpose")
+        .ok_or("purpose")?;
     if fields != want
-        || aa
-            .iter()
-            .find(|a| a["field"] == "compare.purpose")
-            .ok_or("purpose")?["value"]
-            != "declared-evaluation"
+        || purpose["value"] != "declared-evaluation"
+        || ev.get("series").is_some()
+            && purpose["affects"]
+                != "hard constraints filter admissible plans before sure dominance; ordered objective differences use the requested baseline; no ranking or combined score"
     {
         return Err("evaluation assumptions presence/order".into());
     }
     Ok(())
+}
+
+fn validate_series(
+    series: &[Value],
+    objectives: &[Value],
+    plans: &[Value],
+    sim: bool,
+) -> Result<(), String> {
+    if sim || series.is_empty() || series.len() != objectives.len() {
+        return Err("series analysis/objective inventory".into());
+    }
+    let baseline = &series[0]["baseline"];
+    let baseline_index = plans
+        .iter()
+        .position(|plan| plan["configuration"] == *baseline)
+        .ok_or("series unknown baseline")?;
+    for (row, objective) in series.iter().zip(objectives) {
+        let value_at = |index: usize| {
+            let cell = &objective["values"][index];
+            if plans[index]["status"] == "admissible"
+                && cell["reason"].is_null()
+                && cell["lower"] == cell["upper"]
+            {
+                &cell["lower"]
+            } else {
+                &Value::Null
+            }
+        };
+        let baseline_value = value_at(baseline_index);
+        let points = row["points"].as_array().unwrap();
+        if row["objective"] != objective["objective"]
+            || row["direction"] != objective["direction"]
+            || row["baseline"] != *baseline
+            || row["baseline_status"] != plans[baseline_index]["status"]
+            || row["baseline_value"] != *baseline_value
+            || points.len() != plans.len() - 1
+        {
+            return Err("series objective/baseline/point inventory".into());
+        }
+        let mut previous_value = &Value::Null;
+        let mut previous_side = None;
+        for (point, index) in points
+            .iter()
+            .zip((0..plans.len()).filter(|&i| i != baseline_index))
+        {
+            let plan = &plans[index];
+            let value = value_at(index);
+            if point["configuration"] != plan["configuration"]
+                || point["status"] != plan["status"]
+                || point["value"] != *value
+            {
+                return Err("series point identity/order/value".into());
+            }
+            let side = validate_series_delta(&point["delta_from_baseline"], value, baseline_value)?;
+            validate_series_delta(&point["delta_from_previous"], value, previous_value)?;
+            let (relation, reversal) = match side {
+                None => {
+                    previous_side = None;
+                    ("undetermined", false)
+                }
+                Some(Ordering::Equal) => ("equal", false),
+                Some(order) => {
+                    let better = (order == Ordering::Less) == (row["direction"] == "minimize");
+                    let reversal = previous_side
+                        .replace(order)
+                        .is_some_and(|side| side != order);
+                    (if better { "better" } else { "worse" }, reversal)
+                }
+            };
+            if point["relation"] != relation || point["reversal"] != reversal {
+                return Err("series relation/reversal".into());
+            }
+            previous_value = value;
+        }
+    }
+    Ok(())
+}
+
+fn validate_series_delta(
+    delta: &Value,
+    value: &Value,
+    reference: &Value,
+) -> Result<Option<Ordering>, String> {
+    if value.is_null() || reference.is_null() {
+        return if delta.is_null() {
+            Ok(None)
+        } else {
+            Err("series delta without two exact values".into())
+        };
+    }
+    let (vn, vd) = metric_fraction(value)?;
+    let (rn, rd) = metric_fraction(reference)?;
+    let v = nat_mul(&vn, &rd);
+    let r = nat_mul(&rn, &vd);
+    let order = nat_cmp(&v, &r);
+    let text = delta.as_str().ok_or("series missing delta")?;
+    let magnitude = text.strip_prefix('-').unwrap_or(text);
+    let (dn, dd) = metric_fraction(&json!(magnitude))?;
+    let distance = if order == Ordering::Less {
+        nat_sub(&r, &v)
+    } else {
+        nat_sub(&v, &r)
+    };
+    if text.starts_with('-') != (order == Ordering::Less)
+        || nat_mul(&dn, &nat_mul(&vd, &rd)) != nat_mul(&distance, &dd)
+    {
+        return Err("series delta value".into());
+    }
+    Ok(Some(order))
 }
 
 fn mean_source<'a>(report: &'a Value, name: &str) -> Result<&'a Value, String> {

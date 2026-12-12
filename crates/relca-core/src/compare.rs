@@ -1,7 +1,8 @@
 //! ADR 0017 side-by-side analysis, with opt-in ADR 0047 hard filtering and sure
-//! Pareto dominance (never ranking, subtraction or combined scores). Each
+//! Pareto dominance (no ranking or combined scores). Each
 //! selection runs exactly one existing analysis; only validated report views are
 //! projected. Comparison metadata never enters an engine state or random key.
+pub mod series;
 use crate::{Verdict, comparison_projection as projection, diag, diff, ir, lower, report};
 pub use projection::{
     Basis, ExhaustiveTerminal, Interval, PropertyValue, SimulationTerminal, TerminalValue, Witness,
@@ -612,7 +613,35 @@ pub fn compare_with_scenario(
     analysis: Analysis,
     scenario: Option<&str>,
 ) -> CompareReport {
+    compare_with_baseline(src, plans, analysis, scenario, None)
+}
+
+/// An optional baseline only projects objective values after the normal comparison.
+pub fn compare_with_baseline(
+    src: &str,
+    plans: &[&str],
+    analysis: Analysis,
+    scenario: Option<&str>,
+    baseline: Option<&str>,
+) -> CompareReport {
+    if let Some(name) = baseline {
+        if !plans.contains(&name) {
+            return argument_failure("--baseline must name a configuration in --plans");
+        }
+        if analysis != Analysis::Exhaustive {
+            let mut result = CompareReport::empty(Some(analysis));
+            result.diagnostic(diag::U_SEM_0, "--baseline requires exhaustive analysis");
+            return result.finish();
+        }
+    }
     if let Ok(ast) = crate::syntax::parse(src) {
+        if baseline.is_some() && !ast.items.iter().any(|item| {
+            matches!(item, crate::ast::Item::Compare(decl) if !decl.objectives.is_empty())
+        }) {
+            let mut result = CompareReport::empty(Some(analysis));
+            result.diagnostic(diag::E_NAME_0, "--baseline requires declared comparison objectives");
+            return result.finish();
+        }
         if ast.has_merges() {
             let mut result = CompareReport::empty(Some(analysis));
             result.diagnostic(
@@ -688,6 +717,10 @@ pub fn compare_with_scenario(
         })
     {
         result.scenario = scenario.map(String::from);
+    }
+    if let (Some(name), Some(evaluation)) = (baseline, &mut result.evaluation) {
+        result.assumptions[0].affects = "hard constraints filter admissible plans before sure dominance; ordered objective differences use the requested baseline; no ranking or combined score".into();
+        evaluation.series = Some(series::collect(evaluation, name));
     }
     let mut result = result.seal();
     diag::locate(src, &mut result.diagnostics);

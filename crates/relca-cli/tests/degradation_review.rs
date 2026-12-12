@@ -35,7 +35,7 @@ fn diagnostics(v: &Value, prefix: &str) -> String {
                 d["message"].as_str().unwrap()
             );
             if prefix == "sensitivity: " && ["a", "b"].into_iter().any(|point| {
-                d["message"] == format!("sensitivity_feature_combination: point {point:?}: sensitivity_feature_combination: point {point:?}: contract projection: q6_feature_combination: degradation sensitivity not connected")
+                d["message"] == format!("sensitivity_feature_combination: point {point:?}: contract projection: q6_feature_combination: degradation sensitivity not connected")
             }) {
                 header + "  kind: analysis_not_connected\n  cause: sensitivity_degradation_projection\n  see: docs/guide/dsl.md#解析が未接続のとき\n"
             } else { header }

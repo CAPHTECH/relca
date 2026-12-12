@@ -1,0 +1,52 @@
+model CompareCostSeries version "0.2" {
+  type Result = enum { ok, failed }
+
+  kernel Accuracy79 { * -> { 0.79: ok; 0.21: failed } }
+  kernel Accuracy80 { * -> { 0.80: ok; 0.20: failed } }
+  kernel Accuracy81 { * -> { 0.81: ok; 0.19: failed } }
+
+  actor Service {
+    capacity 1
+    capability cloud() -> Result { duration fixed 1min; result nondet { ok } }
+    capability local79() -> Result { duration fixed 1min; outcomes kernel Accuracy79 }
+    capability local80() -> Result { duration fixed 1min; outcomes kernel Accuracy80 }
+    capability local81() -> Result { duration fixed 1min; outcomes kernel Accuracy81 }
+    capability repair() -> Result { duration fixed 1min; result nondet { ok } }
+  }
+
+  process CloudFlow { r = Service.cloud(); end done }
+  process Local79Flow {
+    r = Service.local79()
+    if r == failed { repair = Service.repair(); end done } else { end done }
+  }
+  process Local80Flow {
+    r = Service.local80()
+    if r == failed { repair = Service.repair(); end done } else { end done }
+  }
+  process Local81Flow {
+    r = Service.local81()
+    if r == failed { repair = Service.repair(); end done } else { end done }
+  }
+
+  cut C { include [Service] }
+  configuration Cloud { cut C; process CloudFlow }
+  configuration Local79 { cut C; process Local79Flow }
+  configuration Local80 { cut C; process Local80Flow }
+  configuration Local81 { cut C; process Local81Flow }
+
+  bounds { cases 1; live_tasks 1; clock 10min }
+  metrics {
+    window 10min
+    currency "JPY"
+    rate Service per_minute 0
+    rate Service.cloud per_start 10
+    rate Service.local79 per_start 6
+    rate Service.local80 per_start 6
+    rate Service.local81 per_start 6
+    rate Service.repair per_start 20
+  }
+
+  verify reachable end.done
+  metric mean.Cost = mean(cost)
+  compare [Cloud, Local79, Local80, Local81] cut C objectives { minimize mean.Cost }
+}
