@@ -8,6 +8,47 @@ Relca は、業務の流れを小さなモデルに書き、起こりうる進�
 人、AI、サービス、文書、規則、台帳、外部の当事者を、どれも Actor として同じ形で書きます。
 調べる対象は入力したモデルです。実際の業務や外部システムが正しいと認定するものではありません。
 
+## 使い始める
+
+Rust 1.88 以降と Cargo が必要です(edition 2024)。検査のスクリプトには Python 3 と bash も使います。
+この節のコマンドはリポジトリのルートで実行します。
+
+```sh
+cargo build --release
+./target/release/relca check fixtures/exec-separation/model.relca
+```
+
+この[職務分離モデル](fixtures/exec-separation/model.relca)では、入力を `c1`、承認を `a1` が担当します。標準出力に出る JSON の最上位の `verdict` は `satisfied`、終了コードは 0 です。
+
+### 同じ人が入力と承認を行える場合
+
+[違反を再現するモデル](fixtures/exec-separation.broken-shared-approver/model.relca)では、承認の実行者に `c1` を加えています。
+
+```sh
+./target/release/relca check fixtures/exec-separation.broken-shared-approver/model.relca
+```
+
+最上位の `verdict` は `violated` です。`properties[]` の `id` と `verdict` を見ると、資源の容量制約 `safety no_resource_overcommit` は `satisfied`、職務分離の契約 `contract Controls #1 separation` は `violated` です。
+
+反例を見るには、次のコマンドを単独で実行します。違反例の `check` と `explain` はどちらも、違反を検出した結果として終了コード 1 を返します。
+
+```sh
+./target/release/relca explain fixtures/exec-separation.broken-shared-approver/model.relca
+```
+
+`explanation.counterexamples[].steps` に反例の手順が入ります。入力と承認の開始・終了の段（`kind` が `start` または `finish`）では、時刻、Actor、操作、実行者、ソース上の位置を確認できます。
+
+| 時刻 | 出来事 |
+|---|---|
+| 0min | `c1` が入力を始める |
+| 1min | `c1` が入力を終え、続けて承認を始める |
+| 2min | `c1` が承認を終える。ここで職務分離の契約が破れる |
+
+充足例と違反例はどちらも、分析の対象範囲を示す Cut を宣言していないため、標準エラーと JSON の `diagnostics[]` に警告 `W-CUT-0` が出ます。この警告は判定や終了コードに影響しません。
+
+モデルを調べるときは release build を使ってください。最適化しない debug build(`cargo build`)は、大きなモデルで数倍遅くなります。
+自分のモデルを書くときは [DSL の書き方](docs/guide/dsl.md) を参照してください。
+
 ## できること
 
 | やりたいこと | コマンド |
@@ -30,46 +71,6 @@ Relca は、業務の流れを小さなモデルに書き、起こりうる進�
 | 検査そのものが誤りを捕まえるかを確かめる | `mutate` |
 | 実際の業務ログが、モデルの契約に沿っているかを照合する | `conform` |
 
-## 例: 入力した人が、そのまま承認できてしまう
-
-入力担当 `c1` と承認担当 `a1` がいます。承認の実行者に `c1` も入っているため、同じ人が入力と承認の両方をしうる、というモデルです。
-
-```relca
-model ExecSeparation version "0.2" {
-  type T = enum { ok }
-  people [c1,a1]
-  actor Clerk { executors [c1]; capability enter() -> T { duration fixed 1min; result nondet { ok } } }
-  actor Approver { executors [a1,c1]; capability approve() -> T { duration fixed 1min; result nondet { ok } } }
-  process Flow { x = Clerk.enter(); y = Approver.approve(); end done }
-  bounds { cases 1; live_tasks 2; clock 20min }
-  verify safety no_resource_overcommit
-  contract Controls { separation Clerk.enter.finish, Approver.approve.finish }
-}
-```
-
-`relca check` は、職務分離の契約を `violated` と判定し、exit 1 で終わります。
-
-```console
-$ relca check fixtures/exec-separation.broken-shared-approver/model.relca
-```
-
-| 性質 | 判定 |
-|---|---|
-| `safety no_resource_overcommit` | `satisfied` |
-| `contract Controls #1 separation` | `violated` |
-
-`relca explain` は、破れに至る手順を反例として示します。要点は次のとおりです。
-
-| 時刻 | 出来事 |
-|---|---|
-| 0min | `c1` が入力を始める |
-| 1min | `c1` が入力を終え、続けて承認を始める |
-| 2min | `c1` が承認を終える。ここで分離の契約が破れる |
-
-承認の実行者を `[a1]` だけにしたモデル(`fixtures/exec-separation`)は、`satisfied`、exit 0 になります。
-出力は JSON で、反例の各段には時刻、Actor、操作、実行者、ソース上の位置が入ります。
-Cut(モデルから外したもの)を宣言していないと、stderr に警告 `W-CUT-0` が出ます。
-
 ## 結果の読み方
 
 exit は次のとおりです。
@@ -83,28 +84,15 @@ exit は次のとおりです。
 | 4 | `unsupported` | 未対応の構文や機能を含む |
 | 5 | `vacuous` | 性質の前件が一度も起きず、検査として働いていない |
 
-exit だけでなく、性質ごとの判定と、`assumptions` と `unchecked` の欄も読んでください。
+終了コードとあわせて、JSON の `verdict` と `properties[]` で全体と性質ごとの判定を確認してください。`assumptions` には分析の前提が入ります。未検査事項は `unchecked`、Agency の導出で扱えなかった項目は `agency.unchecked` に記録されます。出力される欄はコマンドや入力によって異なります。
 判定は、次の区別を守ります。
 
-- **計算の切断と業務の打切りを分ける。** 計算の上限に達したら `inconclusive` にします。終わっていない案件を、成功にも失敗にも数えません。
+- **計算の切断と業務の打切りを分ける。** 計算の上限に達し、判定に必要な探索が残る性質は `inconclusive` です。切断までに確定した違反があれば、全体の判定では `violated` が `inconclusive` より優先されます。終わっていない案件を、成功にも失敗にも数えません。
 - **網羅探索と標本推定を分ける。** `simulate` の結果を、すべての進み方で安全だという保証として扱いません。
 - **観測できる値と、本当の値(潜在の値)を分ける。** 業務の判断が潜在の値を読むモデルは、静的なエラーにします。
 - **黙って省略しない。** 未対応の機能は `unsupported` にします。確率が書かれていなければ一様分布、単価が書かれていなければ 0 円、とは扱いません。
 
 詳しくは [結果の読み方](docs/guide/results.md) と [保証の範囲](docs/guide/guarantees.md) を参照してください。
-
-## 使い始める
-
-Rust 1.88 以降と Cargo が必要です(edition 2024)。検査のスクリプトには Python 3 と bash も使います。
-
-```sh
-cargo build --release
-./target/release/relca check fixtures/coop-cancel/model.relca
-```
-
-この例は `satisfied`、exit 0 になります。
-モデルを調べるときは release build を使ってください。最適化しない debug build(`cargo build`)は、大きなモデルで数倍遅くなります。
-モデルの書き方は [DSL の書き方](docs/guide/dsl.md) から読み始めてください。
 
 ## コマンド
 
@@ -132,6 +120,8 @@ cargo build --release
 - [相手ごとに差し替えの理由を書く例](examples/capability-replacement.relca): A→B と C→B の各10行をそれぞれの宣言で説明する。compare は理由を照合せず、未検査に残す
 - [結果の読み方](docs/guide/results.md): 判定、exit、JSON の主な欄
 - [保証の範囲](docs/guide/guarantees.md): 分析モード、上限、検査していない事項
+- 業務要件の出所、担当、証拠、判断の履歴を記録する手順は [業務要件と証拠を記録する](docs/guide/requirements.md) を参照してください。
+- 復旧時間や保存下限、削除完了の期限をモデルで検査する手順は [復旧と保存・削除の合成例](examples/invoice/operational/README.md) を参照してください。
 - [請求書の例](examples/invoice/README.md): 入力、手計算、実行コマンドと境界
 - [fixture の索引](fixtures/README.md): 正しい例と、わざと壊した対、手計算の読み方
 - [受入対応表](docs/guide/acceptance.md): 受入の 39 項目と根拠の所在
