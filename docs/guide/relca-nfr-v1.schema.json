@@ -1,0 +1,218 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Relca requirement and evidence record",
+  "type": "object",
+  "required": ["schema", "requirements", "candidates", "evidence", "decisions"],
+  "properties": {
+    "schema": {"const": "relca-nfr/v1"},
+    "requirements": {"type": "array", "items": {"$ref": "#/$defs/requirement"}},
+    "candidates": {"type": "array", "items": {"$ref": "#/$defs/candidate"}},
+    "evidence": {"type": "array", "items": {"$ref": "#/$defs/evidence"}},
+    "decisions": {"type": "array", "items": {"$ref": "#/$defs/decision"}}
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "id": {"type": "string", "minLength": 1, "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$"},
+    "method": {"$ref": "#/$defs/id"},
+    "goal": {
+      "type": "object",
+      "required": ["start", "end", "population", "window", "unit", "deadline", "operator", "threshold", "exclusions"],
+      "properties": {
+        "start": {"type": "string", "minLength": 1},
+        "end": {"type": "string", "minLength": 1},
+        "population": {"const": "all_arrivals"},
+        "window": {"type": "string", "minLength": 1},
+        "unit": {"const": "min"},
+        "deadline": {"type": "integer", "minimum": 0},
+        "operator": {"enum": [">=", ">", "<=", "<"]},
+        "threshold": {"type": "string", "minLength": 1, "pattern": "^(0|1|[1-9][0-9]*/[1-9][0-9]*)$"},
+        "exclusions": {
+          "type": "array",
+          "items": {"type": "string", "minLength": 1},
+          "uniqueItems": true
+        }
+      },
+      "additionalProperties": false
+    },
+    "requirement": {
+      "type": "object",
+      "required": ["id", "revision", "text", "owner", "origin", "source", "target", "methods"],
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "revision": {"type": "integer", "minimum": 1},
+        "text": {"type": "string", "minLength": 1},
+        "owner": {"type": "string", "minLength": 1},
+        "origin": {"enum": ["customer", "expert", "derived", "measured", "placeholder"]},
+        "source": {"type": "string", "minLength": 1},
+        "target": {"type": "string", "minLength": 1},
+        "methods": {"type": "array", "items": {"$ref": "#/$defs/method"}, "uniqueItems": true},
+        "goal": {"$ref": "#/$defs/goal"},
+        "pending": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["question", "owner"],
+            "properties": {
+              "question": {"type": "string", "minLength": 1},
+              "owner": {"type": "string", "minLength": 1}
+            },
+            "additionalProperties": false
+          },
+          "minItems": 1
+        }
+      },
+      "additionalProperties": false
+    },
+    "condition": {
+      "type": "object",
+      "required": ["operation", "operator", "value", "unit", "origin", "source"],
+      "properties": {
+        "operation": {"type": "string", "minLength": 1},
+        "operator": {"enum": [">=", ">", "<=", "<"]},
+        "value": {"type": "integer", "minimum": 0},
+        "unit": {"const": "min"},
+        "origin": {"enum": ["customer", "expert", "derived", "measured", "placeholder"]},
+        "source": {"type": "string", "minLength": 1}
+      },
+      "additionalProperties": false
+    },
+    "candidate": {
+      "type": "object",
+      "required": ["id", "requirement_id", "revision", "conditions", "evidence_ids"],
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "requirement_id": {"$ref": "#/$defs/id"},
+        "revision": {"type": "integer", "minimum": 1},
+        "conditions": {"type": "array", "items": {"$ref": "#/$defs/condition"}, "minItems": 1},
+        "evidence_ids": {"type": "array", "items": {"$ref": "#/$defs/id"}, "uniqueItems": true}
+      },
+      "additionalProperties": false
+    },
+    "location": {
+      "type": ["object", "null"],
+      "required": ["line", "column", "end_line", "end_column", "span"],
+      "properties": {
+        "line": {"type": "integer", "minimum": 1},
+        "column": {"type": "integer", "minimum": 1},
+        "end_line": {"type": "integer", "minimum": 1},
+        "end_column": {"type": "integer", "minimum": 1},
+        "span": {
+          "type": "object",
+          "required": ["start", "end"],
+          "properties": {
+            "start": {"type": "integer", "minimum": 0},
+            "end": {"type": "integer", "minimum": 0}
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "reference": {
+      "type": "object",
+      "required": ["kind", "id"],
+      "properties": {
+        "kind": {"enum": ["property", "cohort", "quantile"]},
+        "id": {"type": "string", "minLength": 1}
+      },
+      "additionalProperties": false
+    },
+    "modelEvaluation": {
+      "type": "object",
+      "required": ["model_sha256", "configuration", "scenario", "bounds", "cut", "cut_context", "assumptions", "unchecked", "reference", "reference_result", "location", "location_unknown_reason", "execution", "verdict", "exit"],
+      "properties": {
+        "model_sha256": {"type": "string", "minLength": 1, "pattern": "^[0-9a-f]{64}$"},
+        "configuration": {"type": ["string", "null"], "minLength": 1},
+        "scenario": {"type": ["string", "null"], "minLength": 1},
+        "bounds": {
+          "type": "object",
+          "required": ["cases", "live_tasks", "clock", "truncated"],
+          "properties": {
+            "cases": {"type": ["integer", "null"], "minimum": 0},
+            "live_tasks": {"type": ["integer", "null"], "minimum": 0},
+            "clock": {"type": ["integer", "null"], "minimum": 0},
+            "truncated": {"type": ["boolean", "null"]},
+            "range_violation_stops": {"type": "boolean"}
+          },
+          "additionalProperties": false
+        },
+        "cut": {"type": ["object", "string"]},
+        "cut_context": {"type": "object"},
+        "assumptions": {"type": "array", "items": {"type": "object"}},
+        "unchecked": {
+          "type": "object",
+          "required": ["report", "quality", "explanation"],
+          "properties": {
+            "report": {"type": "array", "items": {"type": "string", "minLength": 1}},
+            "quality": {"type": "array", "items": {"type": "string", "minLength": 1}},
+            "explanation": {"type": "array", "items": {"type": "string", "minLength": 1}}
+          },
+          "additionalProperties": false
+        },
+        "reference": {"$ref": "#/$defs/reference"},
+        "reference_result": {"type": "object"},
+        "location": {"$ref": "#/$defs/location"},
+        "location_unknown_reason": {"type": ["string", "null"], "minLength": 1},
+        "execution": {
+          "type": "object",
+          "required": ["version", "build", "command"],
+          "properties": {
+            "version": {"type": "string", "minLength": 1},
+            "build": {"type": "string", "minLength": 1},
+            "command": {"enum": ["check", "explain"]}
+          },
+          "additionalProperties": false
+        },
+        "verdict": {
+          "enum": ["satisfied", "violated", "inconclusive", "invalid", "unsupported", "vacuous"]
+        },
+        "exit": {"type": "integer", "minimum": 0, "maximum": 5}
+      },
+      "additionalProperties": false
+    },
+    "evidence": {
+      "type": "object",
+      "required": ["id", "requirement_id", "revision", "method", "input_sha256", "artifact", "result"],
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "requirement_id": {"$ref": "#/$defs/id"},
+        "revision": {"type": "integer", "minimum": 1},
+        "method": {"$ref": "#/$defs/method"},
+        "input_sha256": {"type": "string", "minLength": 1, "pattern": "^[0-9a-f]{64}$"},
+        "artifact": {"type": "string", "minLength": 1},
+        "artifact_sha256": {"type": "string", "minLength": 1, "pattern": "^[0-9a-f]{64}$"},
+        "result": {
+          "type": "object",
+          "required": ["verdict", "reason"],
+          "properties": {
+            "verdict": {
+              "enum": ["satisfied", "violated", "inconclusive", "invalid", "unsupported", "vacuous"]
+            },
+            "reason": {"type": ["string", "null"], "minLength": 1}
+          },
+          "additionalProperties": false
+        },
+        "model_evaluation": {"$ref": "#/$defs/modelEvaluation"}
+      },
+      "additionalProperties": false
+    },
+    "decision": {
+      "type": "object",
+      "required": ["candidate_id", "status", "actor", "at", "reason", "target_revision", "subject_sha256"],
+      "properties": {
+        "candidate_id": {"$ref": "#/$defs/id"},
+        "status": {"enum": ["adopted", "rejected", "withdrawn"]},
+        "actor": {"type": "string", "minLength": 1},
+        "at": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(Z|[+-][0-9]{2}:[0-9]{2})$"
+        },
+        "reason": {"type": "string", "minLength": 1},
+        "target_revision": {"type": "integer", "minimum": 1},
+        "subject_sha256": {"type": "string", "minLength": 1, "pattern": "^[0-9a-f]{64}$"}
+      },
+      "additionalProperties": false
+    }
+  }
+}

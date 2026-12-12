@@ -1,0 +1,35 @@
+model RecoveryExercise version "0.2" {
+  type Choice = enum { ok, unavailable }
+  observed case { incident: bool = true }
+  actor Monitor { capacity 1; capability detect() -> Choice { duration fixed 5min; result nondet { ok } } }
+  actor OnCall { capacity 1; capability contact() -> Choice { duration fixed 5min; result nondet { ok } } }
+  actor Restore { capacity 1; capability restore() -> Choice { duration fixed 40min; result nondet { ok } } }
+  actor Check { capacity 1; capability reconcile() -> Choice { duration fixed 10min; result nondet { ok } } }
+  actor BackupOnCall { capacity 1; capability escalate() -> Choice { duration fixed 1min; result nondet { ok } } }
+  actor Blocked { capacity 0; capability resume() -> Choice { duration fixed 1min; result nondet { ok } } }
+  process RestoreService {
+    if incident == true {
+      detected = Monitor.detect()
+      called = OnCall.contact()
+      if called == ok {
+        restored = Restore.restore()
+        confirmed = Check.reconcile()
+        end resumed
+      } else {
+        escalated = BackupOnCall.escalate()
+        unavailable = Blocked.resume()
+        end resumed
+      }
+    } else { end normal }
+  }
+  cut Exercise {
+    include [Monitor, OnCall, Restore, Check, BackupOnCall, Blocked]
+    exclude Production reason "Synthetic exercise" loses "Actual recovery, staff availability and data loss"
+  }
+  bounds { cases 1; live_tasks 2; clock 70min }
+  verify safety no_resource_overcommit
+  verify reachable end.resumed
+  verify recoverable end
+  verify terminating end
+  contract Exercise { response Monitor.detect.start -> one_of(end.resumed) by 60min after Monitor.detect.start otherwise unresolved }
+}

@@ -1,0 +1,33 @@
+model InvoiceDeadline version "0.2" {
+  type Decision = enum { pass, fail }
+  type Ack = enum { committed }
+  kernel approval { * -> { 0.95: pass; 0.05: fail } }
+  actor Approver {
+    capacity 1
+    capability approve() -> Decision { duration fixed 28min; outcomes kernel approval }
+  }
+  actor Ledger {
+    capacity 1
+    capability post() -> Ack { commits; duration fixed 2min; result nondet { committed } }
+  }
+  process Invoice {
+    decision = Approver.approve()
+    if decision == pass {} else { end returned }
+    posted = Ledger.post()
+    end posted
+  }
+  cut Invoice {
+    include [Approver, Ledger]
+    exclude Payment reason "Payment follows registration" loses "Payment timing and errors"
+  }
+  arrivals fixed [0min, 35min]
+  bounds { cases 2; live_tasks 2; clock 65min }
+  property case.Posted = reached(end.posted)
+  property case.PostedInTime = reached(end.posted) within 30min
+  metric quantile.PostedP95 = quantile(0.95, case.Posted)
+  metric cohort.OnTime = expected(count(case.PostedInTime)) / arrivals
+  contract Controls {
+    invariant Ledger.post.commit -> decision == pass
+    at_most_once Ledger.post.commit per case.id
+  }
+}

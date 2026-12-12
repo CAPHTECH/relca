@@ -1,0 +1,7 @@
+{
+  "kind": "synthetic_example",
+  "reviewer": "合成例の文書管理専門家",
+  "rule": "受領を時刻0として、同じ記録版の承認後、時刻10分以降に削除を要求し、時刻15分までに完了を確認する。",
+  "approval": "合成規則による演習入力を承認する。",
+  "physical_erasure": "unverified"
+}

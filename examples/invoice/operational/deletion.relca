@@ -1,0 +1,27 @@
+model DeletionExercise version "0.2" {
+  type Record = enum { invoice }
+  type Ack = enum { ok, denied }
+  actor Source { capacity 1; capability issue() -> Record { duration fixed 1min; result nondet { invoice } } }
+  actor Review { capacity 1; capability approve(record: Record) -> Ack { duration fixed 1min; result nondet { ok } } }
+  actor Cleanup { capacity 1; capability request(record: Record) -> Ack { commits; duration fixed 1min; result nondet { ok } } }
+  process DeleteOne {
+    record = Source.issue()
+    approval = Review.approve(record)
+    wait 7min
+    requested = Cleanup.request(record)
+    end confirmed
+  }
+  cut Exercise {
+    include [Source, Review, Cleanup]
+    exclude Replicas reason "Outside the synthetic record" loses "Replica deletion"
+    exclude Backups reason "Outside the synthetic record" loses "Backup retention and removal"
+    exclude ExternalStorage reason "Outside the synthetic record" loses "Third-party deletion and confirmation"
+  }
+  bounds { cases 1; live_tasks 2; clock 20min }
+  verify safety no_resource_overcommit
+  contract Exercise {
+    invariant Cleanup.request.commit -> approval == ok
+    same_version Review.approve(record), Cleanup.request(record)
+    response case.received -> one_of(end.confirmed) by 15min after case.received otherwise unresolved
+  }
+}

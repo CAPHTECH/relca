@@ -364,7 +364,7 @@ conformの照合はU-LOG-1で拒否する。
 `--assumptions` の target は `<NAME>.at_most`（繰り返しの上限回数）、
 `<NAME>.gap`（明記した繰り返しの間隔）。例は `rework.at_most`、`poll.gap`。
 省略した gap の0分は既定として表示し、宣言の target にはしない。
-経由モデルを含む target の一覧は[結果の読み方](results.md#確認用ページの-assumptions)を参照。
+経由モデルを含む target の一覧は[結果の読み方](results.md#確認用ページの---assumptions)を参照。
 
 ## 応答喪失・再送・idempotency・Receipt unknown
 

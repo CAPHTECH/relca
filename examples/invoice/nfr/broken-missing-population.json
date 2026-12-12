@@ -1,0 +1,28 @@
+{
+  "schema": "relca-nfr/v1",
+  "requirements": [
+    {
+      "id": "INV-01",
+      "revision": 1,
+      "text": "指定した営業時間内に受け付けた請求書の95%以上を30分以内に登録する。",
+      "owner": "請求責任者",
+      "origin": "customer",
+      "source": "合成面談の回答1",
+      "target": "請求書",
+      "methods": ["model"],
+      "goal": {
+        "start": "case.received",
+        "end": "end.posted",
+        "window": "平日9:00から17:00",
+        "unit": "min",
+        "deadline": 30,
+        "operator": ">=",
+        "threshold": "19/20",
+        "exclusions": []
+      }
+    }
+  ],
+  "candidates": [],
+  "evidence": [],
+  "decisions": []
+}

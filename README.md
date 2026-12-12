@@ -149,13 +149,15 @@ cargo build --release
 | `docs/guide/` | 利用ガイドと受入対応表 |
 | `scripts/` | 検査と snapshot の更新 |
 
-変更したら `./scripts/check.sh` を通してください。fmt、clippy(警告をエラーとして扱う)、workspace の試験、節参照、Phase 1 の39行対応表、確認用ページ(`skills/relca-model/scripts`)の試験、公開準備の検査を順に実行します(公開版では公開準備の検査を除きます)。
+変更したら `./scripts/check.sh` を通してください。fmt、clippy (警告をエラーとして扱う)、workspace の試験、節参照、Phase 1 の39行対応表を順に検査します。
+続いて `cargo build --quiet -p relca-cli` で現行の CLI をビルドし、確認用ページ、NFR の記録ツール、復旧・削除モデルの順で検査します。
+最初に失敗した段で停止します。
 `cargo-nextest` が PATH にあれば、`cargo nextest run --workspace` で unit/integration test を並列実行し、続けて `cargo test --doc --workspace` で doctest を実行します。
 設定は `.config/nextest.toml` にあり、通常の試験は1枠、job を並列実行する大きな試験は4枠を使い、全体を16枠に収めます。試験内の job worker は最大4です。失敗時の再試行や時間切れによる打切りはせず、最適化しない標準の test build を使います。
 nextest が無ければ、従来どおり `cargo test --workspace` で doctest も含めて実行します。選んだ実行方法はログに表示し、nextest 自体のエラーを fallback で隠すことはしません。
 共通比較器の self-test は、既存の `fixture_match` と `wire` の名前を保ち、`fixtures` と `conflicts` の各試験 binary に1写しずつ置きます。他の試験は同じ比較器を共有するため、その self-test を重複して取り込みません。
 同じソースで一度合格すると記録され、`--force` を付けると回し直します。
-一時ファイルはソース木の `.tmp` に置きます。TMPDIR が木の外を指していても、その場所は使いません。
+一時ファイルはソース木の中に置きます。既定は `.tmp` で、`TMPDIR` がソース木の中を指す場合はその場所を使います。
 オフラインで回すときは、Cargo の依存ライブラリを先にキャッシュしてください。
 
 stdout、stderr、exit は、現行の golden と完全に一致するかで回帰を検査します。

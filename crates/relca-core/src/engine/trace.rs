@@ -48,7 +48,17 @@ pub(crate) struct Capture {
     response_origins: BTreeMap<usize, Vec<ResponseOrigin>>,
     pub(crate) capture_limit: usize,
     state_details: BTreeMap<(usize, String), StateInvariantDetail>,
+    #[cfg(test)]
+    observation: Option<ExecutionObservation>,
 }
+
+#[cfg(test)]
+#[derive(Debug, Clone, Default)]
+struct ExecutionObservation {
+    edges: BTreeSet<usize>,
+    clock_cuts: Vec<(usize, u64)>,
+}
+
 impl Capture {
     pub(crate) fn new(src: &str, model: &ir::Model) -> Self {
         fn walk(
@@ -144,6 +154,8 @@ impl Capture {
             response_origins: BTreeMap::new(),
             capture_limit: 200_000,
             state_details: BTreeMap::new(),
+            #[cfg(test)]
+            observation: None,
         }
     }
     pub(crate) fn location(&self, span: diag::Span) -> Result<Location, ReplayReason> {
@@ -1035,9 +1047,25 @@ impl Capture {
         }
         let stage = self.classify(a, b, m);
         let node = self.add_transition(stage, Self::targets(b, m));
+        #[cfg(test)]
+        self.observe_edge(node);
         self.capture_state_details(node, b, m, self.case_id);
         self.record_origins(node, Self::origins(b, m, self.case_id));
         node
+    }
+
+    #[cfg(test)]
+    pub(super) fn observe_edge(&mut self, node: usize) {
+        if let Some(observation) = &mut self.observation {
+            observation.edges.insert(node);
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn observe_clock_cut(&mut self, clock: u64) {
+        if let Some(observation) = &mut self.observation {
+            observation.clock_cuts.push((self.current, clock));
+        }
     }
     pub(super) fn add_transition(
         &mut self,
@@ -1367,6 +1395,38 @@ pub(crate) fn explore(src: &str, model: &ir::Model) -> (outcome::Outcome, Captur
     #[cfg(test)]
     crate::evaluation_spy::hit(6);
     explore_with_budget(src, model, DEFAULT_STATE_BUDGET)
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "requires the path to an input model"]
+fn dump_execution_graph() {
+    use serde_json::json;
+
+    let path = std::env::var_os("RELCA_EXECUTION_GRAPH_MODEL").expect("input path");
+    let source = std::fs::read_to_string(path).expect("read input");
+    let ast = crate::syntax::parse(&source).expect("parse input");
+    let model = crate::lower::lower(&ast).expect("lower input");
+    assert!(!model.uses_probability());
+    let mut capture = Capture::new(&source, &model);
+    capture.observation = Some(ExecutionObservation::default());
+    let (_, capture) = explore_captured(&model, DEFAULT_STATE_BUDGET, capture);
+    assert_eq!(capture.failure, None);
+    let observation = capture.observation.as_ref().expect("enabled observation");
+    let mut edges = Vec::new();
+    for (from, outgoing) in capture.edges.iter().enumerate() {
+        for edge in outgoing {
+            if observation.edges.contains(&edge.to) {
+                edges.push(
+                    json!({"from": from, "to": capture.canonical(edge.to), "stage": edge.stage}),
+                );
+            }
+        }
+    }
+    println!(
+        "execution-graph {}",
+        json!({"initial": capture.initial, "edges": edges, "clock_cuts": observation.clock_cuts})
+    );
 }
 
 #[cfg(test)]

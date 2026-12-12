@@ -31,6 +31,8 @@ import re
 import sys
 import traceback
 from fractions import Fraction
+from importlib.util import module_from_spec, spec_from_file_location
+from pathlib import Path
 
 MERMAID_URL = "https://cdn.jsdelivr.net/npm/mermaid@10.9.1/dist/mermaid.min.js"
 # 2026-11-11 に jsdelivr と unpkg の実体の sha384 が一致し、jsdelivr API の sha256 とも一致した値
@@ -1476,12 +1478,40 @@ class Page:
         self._check_runs()
         for r in self.runs:
             self._scan_run(r)
+        self.nfr = None
+        if getattr(args, "nfr", None):
+            self._load_nfr()
 
     def alert(self, level, text):
         self.alerts.append((level, text))
 
     def unv(self, origin, what, how, why):
         self.unverified.append((str(origin), str(what), str(how), str(why)))
+
+    def _load_nfr(self):
+        try:
+            path = Path(__file__).resolve().with_name("review_nfr.py")
+            spec = spec_from_file_location("review_nfr", path)
+            module = module_from_spec(spec)
+            spec.loader.exec_module(module)
+            self.nfr, errors = module.read_nfr(self.args, self.main, self.model_sha)
+        except (AttributeError, ImportError, KeyError, OSError, TypeError, ValueError) as error:
+            self.nfr, errors = [], [str(error)]
+        for error in errors:
+            self.alert("error", "--nfr: " + error)
+            self.unv("NFR", "要件・証拠", "未確認", error)
+        for entry in self.nfr:
+            requirement = entry["requirement"]
+            name = f"{requirement['id']} v{requirement['revision']}"
+            if requirement["origin"] == "placeholder":
+                self.unv("NFR", name, "仮置き", requirement["source"])
+            for pending in requirement.get("pending", []):
+                self.unv("NFR", name, "回答待ち", f"{pending['owner']} / {pending['question']}")
+            for row in entry["rows"]:
+                if row["state"] == "外部合格" or (row["state"] == "モデル判定" and row.get("verdict") == "satisfied"):
+                    continue
+                label = f"{name} / {row['method']}" if row["method"] else name
+                self.unv("NFR", label, row["state"], row.get("detail") or row.get("reason") or row.get("verdict") or "")
 
     def run(self, role):
         for r in self.runs:
@@ -4545,11 +4575,71 @@ class Page:
         out.append("</section>")
         return "".join(out)
 
+    def _nfr_html(self):
+        out = ['<section id="nfr"><h2>業務要件と証拠</h2>']
+        if not self.nfr:
+            out.append("<p>表示できる要件がありません。</p>")
+        for entry in self.nfr:
+            requirement = entry["requirement"]
+            out.append("<h3>%s v%s</h3><p>%s</p><p>%s</p>" % (
+                esc(requirement["id"]), esc(requirement["revision"]), esc(requirement["text"]),
+                esc(f"対象 {requirement['target']} / 担当 {requirement['owner']} / "
+                    f"出所 {requirement['origin']} / {requirement['source']}")))
+            goal = requirement.get("goal")
+            if goal:
+                out.append("<p>%s</p>" % esc(
+                    f"{goal['start']} → {goal['end']} / {goal['population']} / "
+                    f"{goal['window']} / {goal['deadline']} {goal['unit']} / {goal['operator']} {goal['threshold']}"))
+            rows = []
+            for row in entry["rows"]:
+                evidence = row.get("evidence", {})
+                evaluation = evidence.get("model_evaluation")
+                details = [part for part in (row.get("detail"), row.get("reason")) if part]
+                if evidence:
+                    details.extend((f"証拠の要求版 {evidence.get('revision', '—')}",
+                                    f"記録入力 SHA-256 {evidence.get('input_sha256', '—')}"))
+                if isinstance(evaluation, dict):
+                    details.extend((f"モデル SHA-256 {evaluation.get('model_sha256', '—')}",
+                                    f"構成 {evaluation.get('configuration') or '—'}",
+                                    f"シナリオ {evaluation.get('scenario') or '—'}",
+                                    "Cut " + json.dumps(evaluation.get("cut"), ensure_ascii=False),
+                                    "未検査 " + json.dumps(evaluation.get("unchecked"), ensure_ascii=False),
+                                    "実行版 " + json.dumps(evaluation.get("execution"), ensure_ascii=False),
+                                    f"最上位 {evaluation.get('verdict')} / exit {evaluation.get('exit')}"))
+                artifact = esc(evidence.get("artifact") or "")
+                if row.get("href"):
+                    artifact = '<a href="%s">%s</a>' % (esc(row["href"]), artifact)
+                if evidence.get("id"):
+                    artifact = esc(evidence["id"]) + " " + artifact
+                state, verdict = row["state"], row.get("verdict")
+                badge = "warn"
+                if state == "外部合格" or (state == "モデル判定" and verdict == "satisfied"):
+                    badge = "ok"
+                elif state == "外部不合格" or (state == "モデル判定" and verdict == "violated"):
+                    badge = "bad"
+                rows.append([esc(row["method"] or "—"), '<span class="badge %s">%s</span>' % (badge, esc(state)),
+                             esc(verdict or "—"), artifact, "<br>".join(esc(part) for part in details)])
+            out.append(self.table(["確認方法", "状態", "判定", "証拠", "適用範囲・理由"], rows))
+            if entry["decisions"]:
+                history = []
+                for row in entry["decisions"]:
+                    decision = row["decision"]
+                    history.append([esc(part) for part in (
+                        decision.get("candidate_id"), decision.get("status"), decision.get("actor"),
+                        decision.get("at"), decision.get("target_revision"), decision.get("reason"),
+                        "現行" if row["current"] else "履歴",
+                    )])
+                out.append(self.table(["候補", "人の判断", "判断者", "日時", "要求版", "理由", "適用"], history))
+        return "".join(out) + "</section>"
+
     def render(self, now=None):
         now = now or datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
         if self.main is None:
             self.alert("error", "check か explain の JSON が無い。モデルの照合は source だけから作る")
-        body = self.section_model() + self.section_conclusion() + self.section_mutation()
+        body = self.section_model() + self.section_conclusion()
+        if self.nfr is not None:
+            body += self.guarded("業務要件と証拠", self._nfr_html)
+        body += self.section_mutation()
         head = self.header(now) + self.alerts_html()
         body = body.replace("<!--UNVERIFIED-COUNT-->", str(self.unverified_count()))
         summary = {
@@ -4583,6 +4673,8 @@ class Page:
             "generated_at": now,
             "empty": self.top_empty(),
         }
+        if self.nfr is not None:
+            summary["nfr"] = self.nfr
         embedded = (json.dumps(summary, ensure_ascii=False, default=str)
                     .replace("&", "\\u0026").replace("<", "\\u003c").replace(">", "\\u003e"))
         mermaid = ("" if self.args.no_mermaid else
@@ -4636,6 +4728,10 @@ def parse_args(argv):
     ap.add_argument("--estimate-exit", type=int, help="relca estimate の終了コード")
     ap.add_argument("--assumptions", help="AI が置いた値の JSON(list か {\"assumptions\": list})。"
                                           "要素は target・value・basis・status(placeholder|confirmed|measured)")
+    ap.add_argument("--nfr", help="業務要件と証拠の relca-nfr/v1 JSON")
+    ap.add_argument("--nfr-input", action="append", default=[], type=parse_nfr_input, metavar="ID=SHA256",
+                    help="外部の確認方法の現行入力ハッシュを証拠IDごとに指定")
+    ap.add_argument("--nfr-build", help="現在のモデル検査に使用したビルド識別子")
     for role in RUN_ROLES:
         ap.add_argument("--%s-exit" % role, type=int, help="%s の終了コード" % role)
         ap.add_argument("--%s-stderr" % role, help="%s の stderr を保存したファイル" % role)
@@ -4644,7 +4740,16 @@ def parse_args(argv):
     args = ap.parse_args(argv)
     if not args.check:
         ap.error("--check(check か explain の JSON)が必要")
+    if not args.nfr and (args.nfr_input or args.nfr_build):
+        ap.error("--nfr-input と --nfr-build は --nfr と一緒に使う")
     return args
+
+
+def parse_nfr_input(value):
+    name, separator, digest = value.partition("=")
+    if not separator or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", name) or not re.fullmatch(r"[0-9a-f]{64}", digest):
+        raise argparse.ArgumentTypeError("証拠ID=SHA-256(小文字64桁) が必要")
+    return name, digest
 
 
 def main(argv=None):

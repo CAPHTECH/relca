@@ -1,0 +1,104 @@
+{
+  "schema": "relca-nfr/v1",
+  "requirements": [
+    {
+      "id": "EX-RECOVERY",
+      "revision": 1,
+      "text": "復旧の起点、許容停止時間、業務再開の承認を確認する。",
+      "owner": "運用責任者",
+      "origin": "placeholder",
+      "source": "運用演習の合成例",
+      "target": "請求業務の再開",
+      "methods": [],
+      "pending": [
+        {
+          "question": "障害の起点、計測する時間帯、復旧担当と再開承認者、代替連絡先は誰か。",
+          "owner": "運用責任者"
+        },
+        {
+          "question": "再試行の上限と、結果不明時の照会をどう定めるか。",
+          "owner": "運用責任者"
+        }
+      ]
+    },
+    {
+      "id": "EX-DELETION",
+      "revision": 1,
+      "text": "保存条件、同一記録への承認、削除と完了確認の証拠を確認する。",
+      "owner": "文書管理者",
+      "origin": "placeholder",
+      "source": "保存・削除の合成例",
+      "target": "請求記録の版と消去完了",
+      "methods": [],
+      "pending": [
+        {
+          "question": "保存の起算、暦、下限、期限と承認権限を誰が決定するか。",
+          "owner": "文書管理者"
+        },
+        {
+          "question": "保留の根拠と解除条件をどの資料で確定するか。",
+          "owner": "文書管理者"
+        }
+      ]
+    },
+    {
+      "id": "EX-RECOVERY-DRILL",
+      "revision": 1,
+      "text": "復旧演習を実施し、時刻列、再開承認、バックアップ実在、復元可能性、許容データ損失を照合する。",
+      "owner": "運用責任者",
+      "origin": "customer",
+      "source": "合成例の演習記録",
+      "target": "復旧演習の実施",
+      "methods": [
+        "human"
+      ]
+    },
+    {
+      "id": "EX-DELETION-RULE",
+      "revision": 1,
+      "text": "合成例の保存と削除の規則を専門家が確認する。",
+      "owner": "合成例の文書管理専門家",
+      "origin": "expert",
+      "source": "expert-example.json",
+      "target": "合成の保存と削除の規則",
+      "methods": [
+        "human"
+      ]
+    },
+    {
+      "id": "EX-DELETION-ERASURE",
+      "revision": 1,
+      "text": "物理消去を複製・バックアップ・外部保管先ごとの証拠で確認する。",
+      "owner": "文書管理者",
+      "origin": "customer",
+      "source": "合成例の消去確認",
+      "target": "物理消去",
+      "methods": [
+        "human"
+      ],
+      "pending": [
+        {
+          "question": "保存先ごとの物理消去をどの証拠で確認するか。",
+          "owner": "文書管理者"
+        }
+      ]
+    }
+  ],
+  "candidates": [],
+  "evidence": [
+    {
+      "id": "EX-EV-DELETION-RULE",
+      "requirement_id": "EX-DELETION-RULE",
+      "revision": 1,
+      "method": "human",
+      "input_sha256": "8997bd11455855872d9edf57058708373edd7605e3dd9e57fe8e2076874a6495",
+      "artifact": "expert-example.json",
+      "artifact_sha256": "809ffbb2a1bbabe8b0d962a1c726e0ec8b27d9516a2a5e8a20ddd8bacc6a9108",
+      "result": {
+        "verdict": "satisfied",
+        "reason": "合成規則による演習入力を承認する。"
+      }
+    }
+  ],
+  "decisions": []
+}

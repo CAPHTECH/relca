@@ -26,6 +26,9 @@ CLI は標準出力に JSON を出し、診断は標準エラーにも書きま�
 | `unsupported` | 4 | 必要な機能や組合せが対応範囲外 |
 | `vacuous` | 5 | 性質の前件が発生せず、検査として働いていない |
 
+[業務要件と証拠の記録](requirements.md)では、この判定と実際の exit を保存し、
+参照した性質や指標の判定と照合できます。
+
 ## 診断の理由語
 
 diagnostics[].detail.reason は診断を引くための語です。detail.cause はその内訳です。同じ語でも、cause と blockers で該当する箇所を確かめてください。message の文言や、conform の diagnostics[].reason とは別の欄です。
@@ -685,7 +688,7 @@ Relca 本体の `assumptions[]`（既定値や分析の前提）とは別です�
 target の `NAME` や `Actor` は宣言名に置き換えます。宣言に対応しない target と重複は警告します。
 `confirmed`（`confirmed_by` が必要）や `measured`（`source` が必要）も AI の申告として表示し、
 人が確かめるまで確認済み・実測済みとは扱いません。
-ほかの target は[補助資料の一覧](../../skills/relca-model/references/results.md#確認用ページの-assumptions)を参照してください。
+ほかの target は[補助資料の一覧](../../skills/relca-model/references/results.md#確認用ページの---assumptions)を参照してください。
 
 ## ログから導いた候補
 

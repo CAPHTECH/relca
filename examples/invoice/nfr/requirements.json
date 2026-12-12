@@ -1,0 +1,60 @@
+{
+  "schema": "relca-nfr/v1",
+  "requirements": [
+    {
+      "id": "INV-01",
+      "revision": 1,
+      "text": "指定した営業時間内の到着列で、到着から30分以内に初めて登録される請求書の割合の期待値を95%以上にする。30分ちょうどを含む。",
+      "owner": "請求責任者",
+      "origin": "customer",
+      "source": "合成面談の回答1",
+      "target": "請求書の受付から登録",
+      "methods": ["model", "k6", "human"],
+      "goal": {
+        "start": "case.received",
+        "end": "end.posted",
+        "population": "all_arrivals",
+        "window": "平日9:00から17:00。実証の到着列は9:00に1件、9:35に1件。",
+        "unit": "min",
+        "deadline": 30,
+        "operator": ">=",
+        "threshold": "19/20",
+        "exclusions": []
+      }
+    },
+    {
+      "id": "INV-02",
+      "revision": 1,
+      "text": "同じ案件が承認されるまで登録を確定しない。",
+      "owner": "請求責任者",
+      "origin": "customer",
+      "source": "合成面談の回答2",
+      "target": "請求書の登録確定",
+      "methods": ["model", "xiryu"]
+    },
+    {
+      "id": "INV-03",
+      "revision": 1,
+      "text": "同じ案件を二重登録しない。",
+      "owner": "請求責任者",
+      "origin": "customer",
+      "source": "合成面談の回答3",
+      "target": "請求書の案件ID",
+      "methods": ["model"]
+    },
+    {
+      "id": "INV-04",
+      "revision": 1,
+      "text": "請求書と登録記録の保存期間を確認する。",
+      "owner": "文書管理者",
+      "origin": "placeholder",
+      "source": "合成面談の保留事項",
+      "target": "請求書と登録記録",
+      "methods": [],
+      "pending": [{"question": "保存期間、起算点と根拠は何か。", "owner": "文書管理者"}]
+    }
+  ],
+  "candidates": [],
+  "evidence": [],
+  "decisions": []
+}

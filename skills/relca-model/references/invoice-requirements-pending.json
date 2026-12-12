@@ -1,0 +1,23 @@
+{
+  "schema": "relca-nfr/v1",
+  "requirements": [
+    {
+      "id": "INV-01",
+      "revision": 1,
+      "text": "95%が30分",
+      "owner": "請求責任者",
+      "origin": "customer",
+      "source": "requirements-interview.md の回答不足の合成例",
+      "target": "請求書",
+      "methods": [],
+      "pending": [
+        {"question": "どの記録を起点・完了とし、30分ちょうどは含むか。", "owner": "請求責任者"},
+        {"question": "分母は全流入か完了件か。受付拒否、差戻し、取消、再送はどう数えるか。", "owner": "請求責任者"},
+        {"question": "観測窓はいつか。毎営業日の達成か、期間全体の集計か。営業時間、繁忙時の到着列、担当人数は何か。", "owner": "請求責任者"}
+      ]
+    }
+  ],
+  "candidates": [],
+  "evidence": [],
+  "decisions": []
+}

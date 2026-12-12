@@ -19,8 +19,9 @@
 
 ## 検査
 
-- 変更ごとに `./scripts/check.sh`。fmt、clippy、test、版つき節番号と受入表の照合、
-  確認用ページの試験をこの順で実行する。同じ内容での合格は記録され、`--force` で再実行する。
+- 変更ごとに `./scripts/check.sh`。fmt、clippy (`-D warnings`)、workspace の試験、版つき節番号と受入表の照合を順に実行する。
+  続いて `cargo build --quiet -p relca-cli` で現行の CLI をビルドし、確認用ページ、NFR の記録ツール、復旧・削除モデルの順で検査する。
+  最初に失敗した段で停止する。同じソースでの合格は記録され、`--force` で再実行する。
 - PATH 上に `cargo-nextest` があれば test は `cargo nextest run --workspace` の後に
   `cargo test --doc --workspace`。無ければ従来の `cargo test --workspace` で doctest も含めて実行する。
   選択はログに出す。`.config/nextest.toml` で同時16試験、再試行なし、時間切れによる打切りなしとし、

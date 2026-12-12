@@ -5161,6 +5161,12 @@ fn explore_into(
         }
         // A cut is not a reached execution state from which to infer a witness.
         if state.time > model.bounds.clock || state.exceeds_live_bound(model.bounds.live_tasks) {
+            #[cfg(test)]
+            if let Some(trace) = &mut exploration.trace
+                && !state.exceeds_live_bound(model.bounds.live_tasks)
+            {
+                trace.observe_clock_cut(model.bounds.clock);
+            }
             exploration.truncated = true;
             exploration.collect_debts(
                 &state,
@@ -5298,11 +5304,21 @@ fn explore_into(
                 exploration.contracts(&closed);
                 exploration.collect_debts(&closed, model, "terminal_unresolved");
                 if let Some(trace) = &mut exploration.trace {
+                    #[cfg(test)]
+                    let terminal = trace.edges.len();
                     trace.leaf(&closed, model, crate::explain::Kind::End);
+                    #[cfg(test)]
+                    trace.observe_edge(terminal);
                 }
                 exploration.terminal(&state, end)?;
             }
             Step::Cut => {
+                #[cfg(test)]
+                if let Some(trace) = &mut exploration.trace
+                    && !state.exceeds_live_bound(model.bounds.live_tasks)
+                {
+                    trace.observe_clock_cut(model.bounds.clock);
+                }
                 exploration.truncated = true;
                 exploration.collect_debts(
                     &state,
@@ -5327,7 +5343,11 @@ fn explore_into(
                 exploration.contracts(&closed);
                 exploration.collect_debts(&state, model, "deadlock_unresolved");
                 if let Some(trace) = &mut exploration.trace {
+                    #[cfg(test)]
+                    let terminal = trace.edges.len();
                     trace.leaf(&closed, model, crate::explain::Kind::Deadlock);
+                    #[cfg(test)]
+                    trace.observe_edge(terminal);
                 }
             }
         }

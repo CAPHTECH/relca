@@ -22,6 +22,7 @@ import sys
 import tempfile
 import unittest
 from contextlib import redirect_stdout
+from hashlib import sha256
 from unittest.mock import patch
 from pathlib import Path
 
@@ -2696,6 +2697,159 @@ class ComparisonSeriesPageTest(unittest.TestCase):
         self.assertEqual(rows[-1], ["Local81", "条件を満たさず採用候補外", "算出なし", "算出なし",
                                     "算出なし", "優劣は未確定", "—"])
         self.assertTrue(any(path == row[1] for row in data["unverified"]))
+
+
+@unittest.skipUnless(RELCA.exists(), "relca の binary が無い")
+class RequirementsPageTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.samples = ROOT / "examples/invoice/nfr"
+        self.requirements = self.samples / "requirements.json"
+        self.model = self.samples / "model.relca"
+
+    def collect(self, late=False, scoped=False):
+        source = self.model.read_text()
+        options = []
+        if late:
+            changed = source.replace("0.95: pass; 0.05: fail", "0.94: pass; 0.06: fail")
+            self.assertNotEqual(changed, source)
+            source = changed
+        if scoped:
+            source = source.replace(
+                "  arrivals fixed [0min, 35min]",
+                "  configuration Selected { cut Invoice; process Invoice }\n"
+                "  scenario BusinessHours { arrivals fixed [0min, 35min] }",
+            )
+            options = ["--configuration", "Selected", "--scenario", "BusinessHours"]
+        if late or scoped:
+            self.model = self.root / "test-invoice.relca"
+            self.model.write_text(source)
+        self.report, errors, self.exit = relca(self.root, "requirements", "check", self.model, *options)
+        self.assertEqual(self.exit, 0, errors.read_text())
+        run = subprocess.run([
+            sys.executable, "-B", ROOT / "scripts/nfr.py", "record-model", self.requirements,
+            "--model", self.model, "--report", self.report, "--exit", str(self.exit), "--build", "build-1",
+            "--requirement", "INV-01", "--id", "MODEL-1", "--artifact", self.report.name,
+            "--kind", "cohort", "--reference", "OnTime",
+        ], capture_output=True, text=True)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        return json.loads(run.stdout)
+
+    def render_nfr(self, document, *options):
+        path = self.root / "nfr.json"
+        path.write_text(json.dumps(document, ensure_ascii=False))
+        with redirect_stdout(io.StringIO()):
+            return page(self.root, "nfr", "--model", self.model, "--check", self.report,
+                        "--check-exit", self.exit, "--no-mermaid", "--nfr", path, *options)
+
+    @staticmethod
+    def states(data):
+        return [(row["method"], row["state"], row.get("verdict")) for row in data["nfr"][0]["rows"]]
+
+    def attach_trial(self, document):
+        artifact = self.root / "trial & note.json"
+        artifact.write_text('{"status":"satisfied"}\n')
+        digest = sha256(b"confirmed trial conditions and target build").hexdigest()
+        evidence = {"id": "TEST-1", "requirement_id": "INV-01", "revision": 1, "method": "k6",
+                    "input_sha256": digest, "artifact": artifact.name,
+                    "artifact_sha256": sha256(artifact.read_bytes()).hexdigest(),
+                    "result": {"verdict": "satisfied", "reason": "<合成観測>"}}
+        document["evidence"].append(evidence)
+        return evidence, "TEST-1=" + digest
+
+    def test_model_pending_and_human_decision_are_separate(self):
+        document = self.collect()
+        condition = {"operation": "Ledger.post", "operator": "<=", "value": 2, "unit": "min",
+                     "origin": "derived", "source": "合成計算"}
+        document["candidates"].append({"id": "OPT-A", "requirement_id": "INV-01", "revision": 1,
+                                       "conditions": [condition], "evidence_ids": ["MODEL-1"]})
+        subject = {"requirement": document["requirements"][0], "candidate_id": "OPT-A", "conditions": [condition]}
+        digest = sha256(json.dumps(subject, sort_keys=True, ensure_ascii=True, separators=(",", ":")).encode()).hexdigest()
+        document["decisions"].append({"candidate_id": "OPT-A", "status": "adopted", "actor": "請求責任者",
+                                      "at": "2026-01-02T10:00:00+09:00", "reason": "合成計算",
+                                      "target_revision": 1, "subject_sha256": digest})
+        text, data = self.render_nfr(document)
+        self.assertEqual(len(data["nfr"]), 4)
+        self.assertEqual(self.states(data), [("model", "モデル判定", "satisfied"), ("k6", "未実施", None),
+                                            ("human", "未実施", None)])
+        self.assertTrue(data["nfr"][0]["decisions"][0]["current"])
+        self.assertEqual(data["nfr"][-1]["rows"], [{"method": None, "state": "未割当"}])
+        for phrase in ("adopted", "未実施", "未割当", "Cut", "未検査", "請求責任者"):
+            self.assertIn(phrase, section(text, "nfr"))
+        self.assertIn("回答待ち", section(text, "unverified"))
+        with redirect_stdout(io.StringIO()):
+            text, data = page(self.root, "plain", "--model", self.model, "--check", self.report,
+                              "--check-exit", self.exit, "--no-mermaid")
+        self.assertNotIn('id="nfr"', text)
+        self.assertNotIn("nfr", data)
+
+    def test_external_pass_does_not_replace_model_violation_and_link_is_escaped(self):
+        document = self.collect(late=True, scoped=True)
+        external, expected = self.attach_trial(document)
+        text, data = self.render_nfr(document, "--nfr-input", expected)
+        self.assertEqual(self.states(data), [("model", "モデル判定", "violated"), ("k6", "外部合格", "satisfied"),
+                                            ("human", "未実施", None)])
+        self.assertIn('href="trial%20%26%20note.json">trial &amp; note.json</a>', text)
+        self.assertIn("&lt;合成観測&gt;", text)
+        self.assertNotIn("<合成観測>", text)
+        model_evidence = document["evidence"][0]
+        model_row, external_row, _ = table_after(text, "<h3>INV-01 v1</h3>")
+        model_details = plain(model_row[-1])
+        external_details = plain(external_row[-1])
+        self.assertIn("対象 " + document["requirements"][0]["target"], section(text, "nfr"))
+        self.assertIn("証拠の要求版 1", model_details)
+        self.assertIn("記録入力 SHA-256 " + model_evidence["input_sha256"], model_details)
+        self.assertIn("モデル SHA-256 " + sha256(self.model.read_bytes()).hexdigest(), model_details)
+        self.assertIn("構成 Selected", model_details)
+        self.assertIn("シナリオ BusinessHours", model_details)
+        self.assertIn("証拠の要求版 1", external_details)
+        self.assertIn("記録入力 SHA-256 " + external["input_sha256"], external_details)
+        model_evidence["model_evaluation"]["reference_result"]["row"]["value"].update(lower="1", upper="1")
+        model_evidence["result"] = {"verdict": "satisfied", "reason": None}
+        _, data = self.render_nfr(document, "--nfr-input", expected)
+        self.assertEqual(self.states(data)[0], ("model", "未確認", "satisfied"))
+        self.assertIn("参照行が異なる", data["nfr"][0]["rows"][0]["detail"])
+
+    def test_stale_unreadable_and_uninterpreted_evidence_is_not_current(self):
+        document = self.collect()
+        external, expected = self.attach_trial(document)
+        model = document["evidence"][0]
+        for key, replacement, state in (
+            ("input_sha256", "0" * 64, "旧版"), ("artifact_sha256", "0" * 64, "未確認"),
+            ("revision", 2, "旧版"), ("method", "future", "未解釈"),
+            ("result", {"verdict": "vacuous", "reason": "前件なし"}, "判定保留"),
+            ("result", {"verdict": "inconclusive", "reason": "k6_execution_failed"}, "実行失敗"),
+            ("result", {"verdict": "future", "reason": None}, "未解釈"),
+        ):
+            with self.subTest(key=key, state=state):
+                original = external[key]
+                external[key] = replacement
+                text, data = self.render_nfr(document, "--nfr-input", expected)
+                self.assertEqual(next(row["state"] for row in data["nfr"][0]["rows"]
+                                      if row.get("evidence", {}).get("id") == "TEST-1"), state)
+                self.assertNotIn("外部合格", [row[1] for row in self.states(data)])
+                self.assertNotIn("外部合格", section(text, "nfr"))
+                external_row = next(row for row in table_after(text, "<h3>INV-01 v1</h3>")
+                                    if "TEST-1" in row[3])
+                self.assertIn(f'<span class="badge warn">{state}</span>', external_row[1])
+                if key == "revision":
+                    self.assertIn("証拠の要求版 2", plain(external_row[-1]))
+                    self.assertIn("要求版が異なる", plain(external_row[-1]))
+                    self.assertIn("unknown revision", section(text, "unverified"))
+                elif key == "input_sha256":
+                    self.assertIn("記録入力 SHA-256 " + replacement, plain(external_row[-1]))
+                external[key] = original
+        for mutate, state in (
+            (lambda row: row["model_evaluation"].update(exit=1), "未確認"),
+            (lambda row: (row.update(input_sha256="0" * 64),
+                          row["model_evaluation"].update(model_sha256="0" * 64)), "旧版"),
+        ):
+            document["evidence"][0] = json.loads(json.dumps(model))
+            mutate(document["evidence"][0])
+            _, data = self.render_nfr(document, "--nfr-input", expected)
+            self.assertEqual(self.states(data)[0][1], state)
 
 
 if __name__ == "__main__":

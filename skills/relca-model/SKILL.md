@@ -1,6 +1,6 @@
 ---
 name: relca-model
-description: 業務の説明から Relca のモデル(.relca)を起こし、relca の check・explain・compare・sensitivity・simulate・mutate・diff・verify で検査し、結果と確かめていない範囲を人間が確認できる HTML ページにして渡すときに使う。Relca 本体の実装や受入 fixture の作成には使わない。
+description: 業務の説明から要求と未決事項を記録するとき、Relca のモデル(.relca)を起こして検査するとき、結果と未確認の範囲を人が確かめる HTML ページにまとめるときに使う。検査には relca の check・explain・compare・sensitivity・simulate・mutate・diff・verify を使う。Relca 本体の実装や受入 fixture の作成には使わない。
 ---
 
 # relca-model
@@ -10,6 +10,7 @@ Relca は業務フローを DSL で書き、検査・比較・標本推定する
 
 参照:
 
+- [references/requirements-interview.md](references/requirements-interview.md) ヒアリングの質問、請求書の回答例、回答不足を保留する例
 - `references/dsl.md` DSL 早見表(根拠の印つき。[U] は未確認)
 - `references/results.md` verdict・exit・JSON の欄の読み方
 - `references/estimate.md` 実績ログから所要時間・確率の候補を出す手順と確認
@@ -26,6 +27,12 @@ Relca は業務フローを DSL で書き、検査・比較・標本推定する
 - **Actor の名前や種別(`grain`)に意味を持たせない。**「AI だから独立」「監査だから原本を見る」と名前で決めない。原本に届くかは `reads` と `source` で書く。
 - **Cut を必ず書く。**モデルから外したものは `exclude` / `defer` に理由と `loses` を付ける。モデルにできない段はその段の名前で defer する。Actor にも操作にも解決しない opaque な defer は指標を全体で撤回し、W-CUT-2 が出る。欠けた段があるときは意図した保守的な扱いなので、警告と撤回を報告する。宣言済み Actor 名か Actor.capability を対象にするのは、その層が実際にモデルにあり、その指標を保留したいときだけ。無関係な操作を対象にして値を出させない。Cut が無くても exit 0 になるので、exit だけを見て安心しない。
 - モデル作成では規範文書や crates を編集しない。対応範囲を広げる必要があれば変更を別に提案する。
+
+## 要求を聞く
+
+1. [ヒアリング手順](references/requirements-interview.md)を使い、何をいつ受け取り、どこまで進めば完了かを聞く。対象、分母、期間、時刻の計測点、各結末の数え方を確かめる。時間目標とは別に、承認・二重登録の規則、復旧と保存・削除の要求を聞く。
+2. 回答の原文、回答者、資料と版、暫定仮定を記録する。矛盾や未回答は質問と担当者を残す。「95%が30分」だけなら数値目標を確定せず、外部試験の合格条件を生成しない。
+3. 回答を `relca-nfr/v1` に記録する。要件の ID を維持し、回答で要求を更新したら版を進める。値の出所と人の採用判断を別々に記録する。`--assumptions` の `placeholder`、`confirmed`、`measured` は出所についての AI の申告としてのみ扱う。
 
 ## 書く
 
@@ -131,6 +138,7 @@ status は placeholder / confirmed(`confirmed_by` 必須)/ measured(`source` 必
 比較案のハッシュを照合するには、`--model` と同じファイルでも `--compare-model` に指定する。
 感度分析も載せるなら `--sensitivity FILE --sensitivity-exit N [--sensitivity-stderr FILE]` を足し、実際の終了コードを渡す。独立した複数モデルの集約なので、モデル照合は各点の `source_sha256` とその子レポートの `model.sha256` の間で行う。
 diff の診断も載せるなら `--diff out/diff.json --diff-exit N --diff-stderr out/diff.err` を足し、N に実際の終了コードを渡す。diff に別のモデルを使った場合は `--diff-model` で渡す。diff の差分表はページで再現しない。
+要件と証拠を載せるなら `--nfr out/requirements.json` を足す。モデルの証拠は同じ `--check` のモデル・レポート・参照行・実 exit と照合する。ビルドも指定するなら `--nfr-build ID` を足す。外部の証拠を現行として読むには `--nfr-input EVIDENCE-ID=SHA256` を添え、現在の試験条件・対象版を束ねた実入力のハッシュを指定する。証拠ファイルは要件JSONからの相対パスで参照できるように保存する。[結果の読み方](references/results.md#業務要件と証拠)
 ページは単一の HTML で、流れ図だけ cdn.jsdelivr.net の Mermaid(版固定)を読む。読めなくても表が同じ内容を持つ。
 冒頭に入力の sha256・verdict・exit・生成時刻・relca の版・上限、続いて「確かめられていないもの・警告」、その後に 3 段(業務との照合・結論・検査の効き)。
 

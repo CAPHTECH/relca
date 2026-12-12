@@ -1210,6 +1210,8 @@ impl trace::Capture {
         }
         let label = self.global_label(a, b, m);
         let node = self.add_transition(label, cases.keys().cloned().collect());
+        #[cfg(test)]
+        self.observe_edge(node);
         for k in 0..b.cases.len() {
             if m.contracts
                 .iter()

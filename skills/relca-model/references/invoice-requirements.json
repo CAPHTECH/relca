@@ -1,0 +1,75 @@
+{
+  "schema": "relca-nfr/v1",
+  "requirements": [
+    {
+      "id": "INV-01",
+      "revision": 2,
+      "text": "指定した営業時間内の到着列について、届いた請求書が受付から30分以内に初めて登録される割合の期待値を95%以上にする。30分ちょうどを含める。",
+      "owner": "請求責任者",
+      "origin": "customer",
+      "source": "requirements-interview.md の合成回答 A1",
+      "target": "請求書",
+      "methods": ["model", "k6", "human"],
+      "goal": {
+        "start": "case.received",
+        "end": "end.posted",
+        "population": "all_arrivals",
+        "window": "平日9:00〜17:00（日本時間）のうち、9:00に10件、9:02に10件と指定した一日分の到着列",
+        "unit": "min",
+        "deadline": 30,
+        "operator": ">=",
+        "threshold": "19/20",
+        "exclusions": []
+      }
+    },
+    {
+      "id": "INV-02",
+      "revision": 1,
+      "text": "同じ案件の承認前に登録を確定しない。",
+      "owner": "請求責任者",
+      "origin": "customer",
+      "source": "requirements-interview.md の合成回答 A2、合成承認規程 v1",
+      "target": "請求書の登録確定",
+      "methods": ["model", "xiryu"]
+    },
+    {
+      "id": "INV-03",
+      "revision": 1,
+      "text": "同じ案件を二重登録しない。",
+      "owner": "請求責任者",
+      "origin": "customer",
+      "source": "requirements-interview.md の合成回答 A3",
+      "target": "請求書の案件 ID",
+      "methods": ["model"]
+    },
+    {
+      "id": "INV-04",
+      "revision": 1,
+      "text": "保存期間、削除の条件と根拠を確認する。",
+      "owner": "文書管理者",
+      "origin": "placeholder",
+      "source": "requirements-interview.md の合成面談",
+      "target": "請求書と登録記録",
+      "methods": [],
+      "pending": [
+        {"question": "保存期間と起算点、削除条件、根拠資料は何か。誰が判断するか。", "owner": "文書管理者"}
+      ]
+    },
+    {
+      "id": "INV-05",
+      "revision": 1,
+      "text": "許容停止時間と復旧後の確認手順を確認する。",
+      "owner": "運用責任者",
+      "origin": "placeholder",
+      "source": "requirements-interview.md の合成面談",
+      "target": "請求書の受付と登録の運用",
+      "methods": [],
+      "pending": [
+        {"question": "どれだけの停止を許容するか。復旧後に誰がどの記録で未処理・処理済み・再送分を照合するか。", "owner": "運用責任者"}
+      ]
+    }
+  ],
+  "candidates": [],
+  "evidence": [],
+  "decisions": []
+}
