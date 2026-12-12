@@ -168,5 +168,5 @@ snapshot の一致は、手計算や独立した参照実装の代わりには�
 
 Apache-2.0([LICENSE](LICENSE))。Copyright 2026 CAPH TECH Inc.
 公開先は <https://github.com/CAPHTECH/relca> です。crates.io には公開しません。
-貢献の手順と DCO の署名は [CONTRIBUTING.md](CONTRIBUTING.md) を参照してください。
+不具合報告や提案は [Issues](https://github.com/CAPHTECH/relca/issues) で受け付けます。プルリクエストを提出できるのはリポジトリのコラボレーターのみです。取り込み前の権利確認と検査は [CONTRIBUTING.md](CONTRIBUTING.md) を参照してください。
 バイナリを再配布するときは、LICENSE と NOTICE を添え、同梱する依存ライブラリのライセンス条件と、必要な表示も確認してください。

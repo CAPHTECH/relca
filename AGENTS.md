@@ -40,4 +40,4 @@
   snapshot 一致を意味論の正しさや全範囲の証明にしない。
 - 検査結果は実行条件と未確認事項を分けて報告する。
 
-貢献には `CONTRIBUTING.md` の DCO 署名が必要です。
+不具合報告や提案は [Issues](https://github.com/CAPHTECH/relca/issues) で受け付けます。プルリクエストを提出できるのはリポジトリのコラボレーターのみです。取り込み前の権利確認と検査は `CONTRIBUTING.md` を参照してください。
