@@ -161,7 +161,7 @@ class Selection(unittest.TestCase):
         cli.verdict(out, value, 'satisfied')
         # Full current stdout+stderr+exit regression hash.
         observed = hashlib.sha256((out.stdout + out.stderr + str(out.returncode)).encode()).hexdigest()
-        self.assertEqual(observed, 'b913dd8307cfbdbe6259051a59b01a12e07049283eb6fd05d28f5b401316f64d')
+        self.assertEqual(observed, 'a09c2e57cb161b8867b2dcb21b4c41f2e4438f80c4afdfed81193cb18488efc7')
 
     def test_sensitivity_selection(self):
         # Keep the same manifest and relative filenames; only the model changes.

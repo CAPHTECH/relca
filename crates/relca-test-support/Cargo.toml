@@ -1,6 +1,7 @@
 [package]
 name = "relca-test-support"
-version = "0.0.0"
+# Keep this version aligned with relca-cli for the shared ledger test expectations.
+version = "0.1.0"
 edition = "2024"
 rust-version = "1.88"
 license = "Apache-2.0"

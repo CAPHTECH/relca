@@ -801,7 +801,7 @@ class ReviewPageTest(unittest.TestCase):
         self.assertIn("payment errors", model)
         # 冒頭: sha256・版・exit
         self.assertIn(review_page.sha256_file(INV / "as-is.relca"), text)
-        self.assertIn("relca のバージョン 0.0.0", text)
+        self.assertIn("relca のバージョン 0.1.0", text)
         self.assertIn("未実施", section(text, "mutation"))
         self.assertIn(review_page.MERMAID_URL, text)
         self.assertIn("mermaid@10.9.1", review_page.MERMAID_URL)

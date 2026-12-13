@@ -144,7 +144,7 @@ dependencies = [
 
 [[package]]
 name = "relca-cli"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "relca-core",
  "relca-test-support",
@@ -153,7 +153,7 @@ dependencies = [
 
 [[package]]
 name = "relca-core"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "num-bigint",
  "num-rational",
@@ -166,7 +166,7 @@ dependencies = [
 
 [[package]]
 name = "relca-test-support"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "relca-core",
  "serde_json",

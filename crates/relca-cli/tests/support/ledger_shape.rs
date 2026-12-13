@@ -79,7 +79,7 @@ pub fn validate(v: &Value) -> Result<(), String> {
     need(v["schema"] == "relca-conclusion-ledger/v1", "schema")?;
     need(
         v["producer"]
-            == json!({"name":"relca","version":"0.0.0","version_source":"cargo_package",
+            == json!({"name":"relca","version":env!("CARGO_PKG_VERSION"),"version_source":"cargo_package",
         "build_identity":{"status":"not_recorded","value":null,"reason":"package_version_only"}}),
         "producer",
     )?;
@@ -111,7 +111,7 @@ pub fn validate(v: &Value) -> Result<(), String> {
             == if b["name"] == "none" {
                 hand::na("no_analysis")
             } else {
-                hand::known("0.0.0")
+                hand::known(env!("CARGO_PKG_VERSION"))
             },
         "builtin version",
     )?;

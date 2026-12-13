@@ -26,7 +26,12 @@ fn all_existing_snapshot_jobs_allow_only_ledger_insertions_or_current_exact_byte
     let out = Command::new("python3")
         .arg("-B")
         .arg(script())
-        .args(["--binary", env!("CARGO_BIN_EXE_relca")])
+        .args([
+            "--binary",
+            env!("CARGO_BIN_EXE_relca"),
+            "--package-version",
+            env!("CARGO_PKG_VERSION"),
+        ])
         .env("CARGO_NET_OFFLINE", "true")
         .env("LC_ALL", "C")
         .output()

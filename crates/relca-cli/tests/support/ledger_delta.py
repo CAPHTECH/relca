@@ -64,14 +64,14 @@ def expected_bundle(report):
     return "relca-conclusions-p2-uncertainty-2"
 
 
-def check_ledgers(v):
+def check_ledgers(v, package_version):
     for at, report in owners(v).items():
         require("ledger" in report, f"LEDGER_MISSING at {at}/ledger")
         ledger = report["ledger"]
         require(set(ledger) == KEYS, f"invalid ledger keys at {at}")
         require(ledger["schema"] == "relca-conclusion-ledger/v1", "unsupported schema")
         producer = ledger["producer"]
-        require(producer == {"name": "relca", "version": "0.0.0", "version_source": "cargo_package",
+        require(producer == {"name": "relca", "version": package_version, "version_source": "cargo_package",
                             "build_identity": {"status": "not_recorded", "value": None,
                                                "reason": "package_version_only"}}, "producer mismatch")
         require(ledger["derivation"]["bundle"] == expected_bundle(report), "bundle mismatch")
@@ -141,11 +141,11 @@ def erase_ledger_members(raw, report_paths):
     return text.encode("utf-8")
 
 
-def classify(before, after):
+def classify(before, after, package_version):
     require(before[1] == after[1], "unexpected_stderr")
     require(before[2] == after[2], "unexpected_exit")
     v = json.loads(after[0], object_pairs_hook=pairs)
-    count = check_ledgers(v)
+    count = check_ledgers(v, package_version)
     old = json.loads(before[0], object_pairs_hook=pairs)
     if "ledger" in old:
         require(before[0] == after[0], "unexpected_stdout after current snapshot update")
@@ -157,8 +157,9 @@ def classify(before, after):
 
 def calibrate():
     # The host/ledger are hand-assembled contracts, not captured Relca output.
+    package_version = "0.0.0"
     ledger = {"schema": "relca-conclusion-ledger/v1",
-              "producer": {"name": "relca", "version": "0.0.0", "version_source": "cargo_package",
+              "producer": {"name": "relca", "version": package_version, "version_source": "cargo_package",
                            "build_identity": {"status": "not_recorded", "value": None,
                                               "reason": "package_version_only"}},
               "backends": {"external": {"status": "not_connected", "name": None,
@@ -168,7 +169,7 @@ def calibrate():
     payload = json.dumps(ledger, separators=(",", ":")).encode()
     old = (b'{"verdict":"satisfied","x":"ledger\\\"literal","n":8}\n', b"", b"0\n")
     new = (b'{"ledger":' + payload + b',' + old[0][1:], b"", b"0\n")
-    require(classify(old, new) == ("ledger_only", 1), "valid insertion rejected")
+    require(classify(old, new, package_version) == ("ledger_only", 1), "valid insertion rejected")
     child = {"verdict": "satisfied", "payload": {"ledger": "not report metadata"}}
     old_parent = {"verdict": "satisfied", "from": {"report": child}, "to": {"report": child}}
     new_parent = {"ledger": ledger, "verdict": "satisfied",
@@ -177,21 +178,22 @@ def calibrate():
     raw = lambda v: json.dumps(v, separators=(",", ":")).encode() + b"\n"
     parent_before = (raw(old_parent), b"", b"0\n")
     parent_after = (raw(new_parent), b"", b"0\n")
-    require(classify(parent_before, parent_after) == ("ledger_only", 3), "nested ownership rejected")
+    require(classify(parent_before, parent_after, package_version) == ("ledger_only", 3), "nested ownership rejected")
+    version_field = f'"version":"{package_version}"'.encode()
     faults = [(new[0].replace(b'"n":8', b'"n":9'), b"", b"0\n"),
               (new[0], b"\n", b"0\n"), (new[0], b"", b"1\n"),
-              (new[0].replace(b'"version":"0.0.0"', b'"version":""'), b"", b"0\n"),
+              (new[0].replace(version_field, b'"version":""'), b"", b"0\n"),
               (new[0].replace(b'"n":8', b'"n":8,"n":8'), b"", b"0\n"), old]
     for fault in faults:
         try:
-            classify(old, fault)
+            classify(old, fault, package_version)
         except ValueError:
             pass
         else:
             raise ValueError("delta fault escaped")
     del new_parent["from"]["report"]["ledger"]
     try:
-        classify(parent_before, (raw(new_parent), b"", b"0\n"))
+        classify(parent_before, (raw(new_parent), b"", b"0\n"), package_version)
     except ValueError as error:
         require("LEDGER_MISSING" in str(error), "wrong nested-fault predicate")
     else:
@@ -212,9 +214,10 @@ def unpack(path):
 
 def calibrate_recovery():
     # New hand contracts supplement the unchanged seven legacy fault pairs.
+    package_version = "0.0.0"
     def ledger(bundle):
         return {"schema": "relca-conclusion-ledger/v1",
-                "producer": {"name": "relca", "version": "0.0.0", "version_source": "cargo_package",
+                "producer": {"name": "relca", "version": package_version, "version_source": "cargo_package",
                              "build_identity": {"status": "not_recorded", "value": None,
                                                 "reason": "package_version_only"}},
                 "backends": {"external": {"status": "not_connected", "name": None,
@@ -229,11 +232,11 @@ def calibrate_recovery():
              ({"ledger": ledger(new), "points": [{"report": child}]}, 2),
              ({"ledger": ledger(old), "original": child}, 2)]
     for host, count in cases:
-        require(check_ledgers(host) == count, "recovery owner omitted")
+        require(check_ledgers(host, package_version) == count, "recovery owner omitted")
         broken = json.loads(json.dumps(host))
         broken["ledger"]["derivation"]["bundle"] = old if host["ledger"]["derivation"]["bundle"] == new else new
         try:
-            check_ledgers(broken)
+            check_ledgers(broken, package_version)
         except ValueError as error:
             require(str(error) == "bundle mismatch", "wrong recovery fault")
         else:
@@ -246,6 +249,7 @@ def main():
     parser.add_argument("--calibrate", action="store_true")
     parser.add_argument("--calibrate-recovery", action="store_true")
     parser.add_argument("--binary", type=Path)
+    parser.add_argument("--package-version")
     args = parser.parse_args()
     if args.calibrate:
         calibrate()
@@ -254,6 +258,7 @@ def main():
         calibrate_recovery()
         return
     require(args.binary is not None, "binary required")
+    require(args.package_version, "package version required")
     counts = Counter()
     jobs = json.loads((SAVED / "jobs.json").read_bytes())
     def capture(job):
@@ -268,7 +273,8 @@ def main():
             require(out.returncode in range(6), "abnormal termination")
             try:
                 category, owners_count = classify(unpack(paths[0]),
-                                                  (out.stdout, out.stderr, f"{out.returncode}\n".encode()))
+                                                  (out.stdout, out.stderr, f"{out.returncode}\n".encode()),
+                                                  args.package_version)
             except ValueError as error:
                 raise ValueError(f"job={job['id']} argv={job['args']}: {error}") from error
             counts[category] += 1

@@ -67,7 +67,7 @@ HTML内の `review-data.unverified_count` も同じ値。従来の項目別リ�
 | `metrics` | 時間・費用・件数。`rates` に単価、`not_configured` は未設定または defer による撤回 | 単価未設定も撤回も 0 円ではない |
 | `cut.defer_effects` | 指標がある対象 report の defer の解決・撤回範囲・原因 | entries[i] は cut.defer[i]。同名の重複も行ごとに読む |
 | `uncertainty` | aleatory / estimation / model の三区分 | モデル不確実性に Cut と系譜の仮定が入る |
-| `ledger.producer.version` | relca の版(現在 `0.0.0`、出所 `cargo_package`、build identity は未記録) | `relca --version` は無い |
+| `ledger.producer.version` | relca-core のビルド時のパッケージ版(出所 `cargo_package`、build identity は未記録) | `relca --version` は無い |
 | `ledger.execution.selection.effective.process` | 実際に選ばれた process | 複数 process のモデルで確かめる |
 | `ledger.execution.limits.agency_limit_scale` | Agency導出のwork/cellsの倍率。解析時known、省略は1。未解析はnot_applicable/no_analysis | 状態探索の予算や業務の上限ではない |
 | `unchecked`, `agency.unchecked`, `cut.unchecked` | relca が自分で未検査と申告した項目 | 報告の「確かめていない範囲」に写す |

@@ -8,13 +8,15 @@ Relca は、業務の流れを小さなモデルに書き、起こりうる進�
 人、AI、サービス、文書、規則、台帳、外部の当事者を、どれも Actor として同じ形で書きます。
 調べる対象は入力したモデルです。実際の業務や外部システムが正しいと認定するものではありません。
 
+[v0.1.0 リリースノート](RELEASE_NOTES.md)
+
 ## 使い始める
 
 Rust 1.88 以降と Cargo が必要です(edition 2024)。検査のスクリプトには Python 3 と bash も使います。
 この節のコマンドはリポジトリのルートで実行します。
 
 ```sh
-cargo build --release
+cargo build --locked --release
 ./target/release/relca check fixtures/exec-separation/model.relca
 ```
 
